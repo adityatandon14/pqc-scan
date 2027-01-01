@@ -1,0 +1,17 @@
+name: pqc-scan
+description: Finds encryption that quantum computers break, and the code that breaks when you replace it.
+inputs:
+  path: { description: Folder to scan, default: "." }
+  fail-on: { description: "Stop the build on: secrecy, breaks or any. Leave empty to only report.", default: "" }
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with: { python-version: "3.13" }
+    - shell: bash
+      env: { PYTHONPATH: "${{ github.action_path }}", SCAN_PATH: "${{ inputs.path }}", FAIL_ON: "${{ inputs.fail-on }}" }
+      run: |
+        set +e
+        python -m pqc_scan "$SCAN_PATH" --cbom cbom.json ${FAIL_ON:+--fail-on "$FAIL_ON"} > pqc-scan.txt; code=$?
+        cat pqc-scan.txt; { echo '```'; cat pqc-scan.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+        exit $code

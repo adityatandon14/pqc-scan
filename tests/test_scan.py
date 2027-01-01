@@ -1,0 +1,115 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from pqc_scan import cbom, report, rules, sizes
+from pqc_scan.__main__ import main
+from pqc_scan.scan import scan
+
+SHOP = Path(__file__).parent.parent / "example" / "shop"
+
+
+def put(tmp_path, name, text):
+    p = tmp_path / name; p.parent.mkdir(parents=True, exist_ok=True); p.write_text(text); return scan(tmp_path)
+
+
+def found(result): return [(u.algorithm, u.job) for u in result["uses"]]
+
+
+@pytest.mark.parametrize("name, code, algorithm, job", [
+    ("a.py", "key = rsa.generate_private_key(public_exponent=65537, key_size=2048)", "RSA", "keys"),
+    ("a.py", "c = pub.encrypt(m, padding.OAEP(mgf=x, algorithm=y, label=None))", "RSA", "secrecy"),
+    ("a.py", "s = key.sign(m, ec.ECDSA(hashes.SHA256()))", "ECDSA", "signature"),
+    ("a.py", "from cryptography.hazmat.primitives.asymmetric.ec import ECDSA\ns = key.sign(m, ECDSA(h))", "ECDSA", "signature"),
+    ("a.py", "k = X25519PrivateKey.generate()", "X25519", "secrecy"),
+    ("A.java", 'KeyAgreement a = KeyAgreement.getInstance("ECDH");', "ECDH", "secrecy"),
+    ("A.java", 'Signature s = Signature.getInstance("SHA256withRSA");', "SHA256withRSA", "signature"),
+    ("A.java", "Signature s = Signature.getInstance(name);", "chosen at runtime", "keys"),
+    ("a.ts", "const e = crypto.createECDH('prime256v1')", "ECDH", "secrecy"),
+    ("a.ts", "new SignJWT(c).setProtectedHeader({ alg: 'ES256' })", "ES256 token", "signature"),
+    ("a.go", "sig, err := rsa.SignPSS(rand.Reader, key, h, sum, nil)", "RSA", "signature"),
+    ("a.go", "k, err := ecdh.X25519().GenerateKey(rand.Reader)", "ECDH", "secrecy"),
+    ("nginx.conf", "ssl_ecdh_curve prime256v1;", "prime256v1", "secrecy"),
+    ("main.tf", '  algorithm = "RSA"', "RSA", "keys"),
+])
+def test_finds(tmp_path, name, code, algorithm, job):
+    assert (algorithm, job) in found(put(tmp_path, name, code))
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.py", "# we used to call rsa.generate_private_key(65537, 2048) here"),
+    ("a.py", '"""Signs with RS256.\n\nec.ECDSA(x)\n"""'),
+    ("a.py", 'raise ValueError("Only RS256 tokens are supported by this client")'),
+    ("A.java", '/* Signature.getInstance("SHA256withRSA") */ int x = 1;'),
+    ("a.ts", "// alg: 'RS256'"),
+    ("a.ts", "jwt.sign(claims, secret, { algorithm: 'HS256' })"),
+    ("a.py", "h = hmac.new(key, body, hashlib.sha256)"),
+    ("a.py", "cipher = AES.new(key, AES.MODE_GCM)"),
+    ("messages_fr.properties", "help=alg, RS256, ES256"),
+])
+def test_ignores(tmp_path, name, code):
+    r = put(tmp_path, name, code); assert found(r) == [] and r["breaks"] == []
+
+
+@pytest.mark.parametrize("name, code, has", [
+    ("s.sql", "  public_key VARCHAR(255) NOT NULL,", 255),
+    ("s.sql", "  `signature` varbinary(512),", 512),
+    ("m.py", "signature = Column(String(255))", 255),
+    ("m.py", "public_key = models.CharField(max_length=500)", 500),
+    ("m.ts", 'id_token: varchar("id_token", { length: 2048 }),', 2048),
+    ("v.py", "if len(signature) != 64: raise ValueError", 64),
+    ("v.go", "if len(sig) != 64 {", 64),
+    ("v.go", "var signature [64]byte", 64),
+    ("V.java", "byte[] signature = new byte[256];", 256),
+    ("nginx.conf", "large_client_header_buffers 4 4k;", 4096),
+])
+def test_finds_what_will_not_fit(tmp_path, name, code, has):
+    assert [b.has for b in put(tmp_path, name, code)["breaks"]] == [has]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("s.sql", "  webhook_signature VARCHAR(64) NOT NULL,"),                 # HMAC
+    ("s.sql", "  signature varchar(255) NOT NULL PRIMARY KEY,"),            # used to look rows up, so it's a hash
+    ("s.sql", "  public_key TEXT NOT NULL,"),                               # no limit
+    ("s.sql", "  public_key VARCHAR(8000) NOT NULL,"),                      # already big enough
+    ("s.sql", "  design VARCHAR(64) NOT NULL,"),                            # only looks like "sig"
+    ("nginx.conf", "large_client_header_buffers 4 16k;"),
+])
+def test_leaves_alone_what_fits(tmp_path, name, code):
+    assert put(tmp_path, name, code)["breaks"] == []
+
+
+def test_a_hybrid_list_is_reported_as_done_not_as_a_problem(tmp_path):
+    assert {j for _, j in found(put(tmp_path, "nginx.conf", "ssl_ecdh_curve X25519MLKEM768:X25519;"))} == {"done"}
+
+
+def test_line_numbers_survive_comment_removal(tmp_path):
+    r = put(tmp_path, "a.go", "/* one\n\ntwo */\n\n// three\nx := rsa.GenerateKey(r, 2048)\n"); assert [u.line for u in r["uses"]] == [6]
+
+
+@pytest.mark.parametrize("path, is_test", [("tests/a.py", True), ("src/a_test.go", True), ("src/a.test.ts", True), ("src/a-tests.ts", True), ("src/latest.py", False), ("src/contest/a.py", False), ("src/attestation.py", False)])
+def test_knows_which_files_are_tests(tmp_path, path, is_test):
+    assert [u.test for u in put(tmp_path, path, "x = [\n 'RS256',\n]")["uses"]] == [is_test]
+
+
+def test_sizes_match_the_standards():
+    assert sizes.need("signature") == 4412 and sizes.need("public key") == 2604      # 3309 and 1952 bytes in base64
+
+
+def test_the_example():
+    r = scan(SHOP); assert len([u for u in r["uses"] if u.job != rules.DONE]) == 5 and len(r["breaks"]) == 5
+    page = report.text(r); assert page.index("FIX BEFORE YOU SWITCH") < page.index("REPLACE FIRST") < page.index("REPLACE NEXT")
+
+
+def test_exit_codes(tmp_path, capsys):
+    (tmp_path / "ok.py").write_text("x = 1\n"); assert main([str(tmp_path), "--fail-on", "any"]) == 0
+    assert main([str(SHOP)]) == 0 and main([str(SHOP), "--fail-on", "secrecy"]) == 1 and main([str(SHOP), "--fail-on", "breaks"]) == 1
+    assert main([str(tmp_path / "nowhere")]) == 2
+
+
+def test_inventory_follows_the_cyclonedx_standard(tmp_path):
+    validation = pytest.importorskip("cyclonedx.validation.json"); from cyclonedx.schema import SchemaVersion
+    bom = json.dumps(cbom.build(scan(SHOP)))
+    assert validation.JsonStrictValidator(SchemaVersion.V1_6).validate_str(bom) is None
+    assert {c["cryptoProperties"]["algorithmProperties"]["nistQuantumSecurityLevel"] for c in json.loads(bom)["components"]} == {0}

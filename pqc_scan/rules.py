@@ -1,0 +1,102 @@
+"""What to look for. Each rule is a pattern, the algorithm it means, and the job that algorithm is doing.
+
+The job decides the order of work:
+  secrecy    someone can record the traffic today and read it once a quantum computer exists, so this is already urgent
+  signature  only matters once the quantum computer exists, so it comes second
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+SECRECY, SIGNATURE, KEYS, DONE = "secrecy", "signature", "keys", "done"
+CODE = {".py": "python", ".java": "java", ".kt": "java", ".scala": "java", ".js": "js", ".mjs": "js", ".cjs": "js", ".jsx": "js", ".ts": "js", ".mts": "js", ".tsx": "js", ".go": "go"}
+CONFIG = {".conf": "config", ".cnf": "config", ".yml": "config", ".yaml": "config", ".tf": "config", ".properties": "config", ".toml": "config", ".ini": "config", ".xml": "config"}
+OTHER = {".sql": "sql", ".pem": "pem", ".crt": "pem", ".key": "pem", ".cer": "pem"}
+LANGUAGE = {**CODE, **CONFIG, **OTHER}
+
+
+@dataclass(frozen=True)
+class Rule:
+    langs: tuple[str, ...]
+    pattern: re.Pattern
+    algorithm: str          # may be "$1" to use what the pattern captured
+    job: str
+    needs: str = ""         # the file must contain this for the rule to apply
+
+
+def r(langs: str, pattern: str, algorithm: str, job: str, flags=0, needs="") -> Rule:
+    return Rule(tuple(langs.split()), re.compile(pattern, flags), algorithm, job, needs)
+
+
+RULES = [
+    # Python
+    r("python", r"\brsa\.generate_private_key\(|\bRSA\.(?:generate|import_key|importKey)\(|\brsa\.newkeys\(", "RSA", KEYS),
+    r("python", r"\b(?:padding|asym_padding)\.OAEP\(|\bPKCS1_OAEP\.new\(|\bPKCS1_v1_5\.new\((?=.*(?:encrypt|cipher))", "RSA", SECRECY),
+    r("python", r"\b(?:padding|asym_padding)\.(?:PSS|PKCS1v15)\(|\bpkcs1_15\.new\(|\bpss\.new\(", "RSA", SIGNATURE),
+    r("python", r"\bec\.ECDH\(", "ECDH", SECRECY), r("python", r"\bec\.ECDSA\(|\bDSS\.new\(", "ECDSA", SIGNATURE),
+    r("python", r"\bec\.generate_private_key\(|\bec\.derive_private_key\(|\bECC\.generate\(", "elliptic curve", KEYS),
+    r("python", r"\bX(25519|448)PrivateKey\.(?:generate|from_private_bytes)\(", "X$1", SECRECY),
+    r("python", r"\bEd(25519|448)PrivateKey\.(?:generate|from_private_bytes)\(", "Ed$1", SIGNATURE),
+    r("python", r"\bdh\.(?:generate_parameters|DHParameterNumbers)\(", "Diffie-Hellman", SECRECY),
+    r("python", r"\bdsa\.generate_(?:private_key|parameters)\(", "DSA", SIGNATURE),
+    r("python", r"\bnacl\.signing\.(?:SigningKey|VerifyKey)\b(?=\(|\.generate)|\b(?:SigningKey|VerifyKey)(?:\.generate)?\(", "Ed25519", SIGNATURE, needs="nacl"),
+    r("python", r"\b(?:nacl\.public\.)?(?:SealedBox|PrivateKey\.generate)\(", "X25519", SECRECY, needs="nacl"),
+    r("python", r"\b(?:SigningKey|VerifyingKey)\.(?:generate|from_\w+)\(", "ECDSA", SIGNATURE, needs="ecdsa"),
+    r("python", r"\b_?generate_(rsa|ec|dsa)_private_key\(", "$1", KEYS),
+    # Same library, names imported directly: ECDSA(...) instead of ec.ECDSA(...)
+    r("python", r"(?<![\w.])ECDSA\(", "ECDSA", SIGNATURE, needs="hazmat.primitives.asymmetric"), r("python", r"(?<![\w.])ECDH\(", "ECDH", SECRECY, needs="hazmat.primitives.asymmetric"),
+    r("python", r"(?<![\w.])OAEP\(", "RSA", SECRECY, needs="hazmat.primitives.asymmetric"), r("python", r"(?<![\w.])(?:PSS|PKCS1v15)\(", "RSA", SIGNATURE, needs="hazmat.primitives.asymmetric"),
+    r("python", r"(?<![\w.])generate_private_key\(", "RSA or elliptic curve", KEYS, needs="hazmat.primitives.asymmetric"),
+    # SSH spells its key exchange out in plain text, which also catches hand-written Diffie-Hellman
+    r("python java js go config", r"['\"\s,](diffie-hellman-group[\w-]+|ecdh-sha2-nistp\d+|curve25519-sha256(?:@libssh\.org)?)['\"\s,]", "$1", SECRECY),
+    # Java and Kotlin
+    r("java", r"\bKeyAgreement\.getInstance\(\s*\"([^\"]+)\"", "$1", SECRECY),
+    r("java", r"\bCipher\.getInstance\(\s*\"(RSA)\b", "RSA", SECRECY),
+    r("java", r"\bSignature\.getInstance\(\s*\"([^\"]*(?:RSA|DSA|Ed25519|Ed448|PSS)[^\"]*)\"", "$1", SIGNATURE),
+    r("java", r"\bKey(?:PairGenerator|Factory)\.getInstance\(\s*\"(RSA|EC|DSA|DH|DiffieHellman|X25519|Ed25519|XDH|EdDSA)\"", "$1", KEYS),
+    r("java", r"\b(?:Signature|KeyAgreement|KeyPairGenerator)\.getInstance\(\s*[A-Za-z_]", "chosen at runtime", KEYS),
+    r("java", r"\bAlgorithm\.((?:RSA|ECDSA)(?:256|384|512))\(", "$1", SIGNATURE),
+    # JavaScript and TypeScript
+    r("js", r"\bgenerateKeyPair(?:Sync)?\(\s*['\"](rsa|rsa-pss|ec|dsa|dh|ed25519|ed448|x25519|x448)['\"]", "$1", KEYS),
+    r("js", r"\bcreateECDH\(", "ECDH", SECRECY), r("js", r"\bcreateDiffieHellman(?:Group)?\(|\bgetDiffieHellman\(", "Diffie-Hellman", SECRECY),
+    r("js", r"\b(?:publicEncrypt|privateDecrypt)\(", "RSA", SECRECY),
+    r("js", r"\bcreate(?:Sign|Verify)\(\s*['\"](?:RSA-)?(SHA\d+)['\"]", "RSA or ECDSA with $1", SIGNATURE),
+    r("js", r"\bname:\s*['\"](RSA-OAEP|ECDH|X25519)['\"]", "$1", SECRECY),
+    r("js", r"\bname:\s*['\"](RSASSA-PKCS1-v1_5|RSA-PSS|ECDSA|Ed25519)['\"]", "$1", SIGNATURE),
+    # Go
+    r("go", r"\brsa\.(?:EncryptOAEP|EncryptPKCS1v15|DecryptOAEP|DecryptPKCS1v15)\(", "RSA", SECRECY),
+    r("go", r"\brsa\.(?:SignPKCS1v15|SignPSS|VerifyPKCS1v15|VerifyPSS)\(", "RSA", SIGNATURE), r("go", r"\brsa\.GenerateKey\(", "RSA", KEYS),
+    r("go", r"\becdsa\.(?:Sign|SignASN1|Verify|VerifyASN1|GenerateKey)\(", "ECDSA", SIGNATURE), r("go", r"\bed25519\.(?:Sign|Verify|GenerateKey)\(", "Ed25519", SIGNATURE),
+    r("go", r"\becdh\.(?:P256|P384|P521|X25519)\(|\bcurve25519\.(?:X25519|ScalarMult|ScalarBaseMult)\(", "ECDH", SECRECY),
+    # Signed tokens, in any code or settings file
+    r("python java js go config", r"['\"=:\s\[,](RS256|RS384|RS512|PS256|PS384|PS512|ES256|ES384|ES512|ES256K|EdDSA)['\"\s\],;]", "$1 token", SIGNATURE),
+    # Servers and infrastructure
+    r("config", r"\bssl_ecdh_curve\s+([^;]+);", "$1", SECRECY), r("config", r"^\s*KexAlgorithms\s+(\S+)", "$1", SECRECY, re.I),
+    r("config", r"\bssl_ciphers\s+[^;]*\b(ECDHE|DHE)\b", "$1", SECRECY),
+    r("config", r"^\s*algorithm\s*=\s*\"(RSA|ECDSA|ED25519)\"", "$1", KEYS),
+    r("config", r"\b(?:customer_master_key_spec|key_spec)\s*=\s*\"((?:RSA|ECC)_\w+)\"", "$1", KEYS),
+    r("pem", r"-----BEGIN (RSA|EC|DSA|OPENSSH) PRIVATE KEY-----", "$1", KEYS), r("pem", r"-----BEGIN CERTIFICATE-----", "certificate", SIGNATURE),
+    # Already quantum-safe
+    r("python java js go config", r"\b(ML-KEM-?\d*|MLKEM\d+|X25519MLKEM768|mlkem768x25519\S*|sntrup761x25519\S*)\b", "$1", DONE, re.I),
+    r("python java js go config", r"\b(ML-DSA-?\d*|MLDSA\d+|SLH-DSA[-\w]*)\b", "$1", DONE, re.I),
+]
+
+NAMES = {"signature": r"(?:\w*_)?(?:signature|sig)(?:_\w+)?|\w*[sS]ignature", "public key": r"(?:\w*_)?(?:public_?key|pub_?key)(?:_\w+)?|\w*[pP]ublicKey", "token": r"(?:\w*_)?(?:jwt|access_token|id_token|auth_token)|\w*(?:Jwt|AccessToken|IdToken|AuthToken)"}
+# Names that say the value is an HMAC or a hash. Quantum computers don't break those, so their columns can stay.
+NOT_PUBLIC_KEY = re.compile(r"hmac|webhook|hash|digest|checksum|(?:token|code|cookie|session|url|request|challenge)_?signature", re.I)
+# The size is always the last group, and it's compared with what the new algorithm needs.
+COLUMNS = [
+    (("sql",), r"[\"`\[]?\b({name})\b[\"`\]]?\s+(?:n?varchar2?|n?char|varbinary|binary|character varying)\s*\(\s*(\d+)"),
+    (("python",), r"\b({name})\b\s*(?::[^=]+)?=\s*(?:\w+\.)*(?:Column|mapped_column|CharField|BinaryField)\(.*?(?:String|VARCHAR|LargeBinary|max_length\s*=|length\s*=)\s*\(?\s*(\d+)"),
+    (("js",), r"\b({name})\b\s*:\s*(?:varchar|char|DataTypes\.STRING|Sequelize\.STRING)\(.*?(\d+)"),
+]
+LENGTH_CHECKS = {
+    "python": r"\blen\(\s*\w*(?:sig|signature)\w*\s*\)\s*(?:==|!=|<=|>)\s*(64|70|71|72|96|128|132|256|384|512)\b",
+    "js": r"\b\w*(?:sig|signature)\w*\.(?:length|byteLength)\s*(?:===?|!==?|<=|>)\s*(64|70|71|72|96|128|132|256|384|512)\b",
+    "java": r"\b\w*(?:sig|signature)\w*\.length(?:\(\))?\s*(?:==|!=|<=|>)\s*(64|70|71|72|96|128|132|256|384|512)\b",
+    "go": r"\blen\(\s*\w*(?:sig|signature)\w*\s*\)\s*(?:==|!=|<=|>)\s*(64|70|71|72|96|128|132|256|384|512)\b",
+}
+BUFFERS = {"go": r"\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s+\[(\d+)\]byte", "java": r"\bbyte\s*\[\]\s*(\w*(?:[sS]ig|[sS]ignature)\w*)\s*=\s*new\s+byte\s*\[\s*(\d+)\s*\]"}
+HEADER_LIMITS = [r"\blarge_client_header_buffers\s+\d+\s+(\d+)(k?)", r"max-http-(?:request-)?header-size\s*[:=]\s*['\"]?(\d+)\s*(k?)", r"maxHttpHeaderSize\s*=\s*\"(\d+)(k?)\""]
+COOKIE = re.compile(r"(?:set_cookie|setCookie|res\.cookie|cookies\(?\)?\.set)\(.*\b(?:\w*jwt\w*|(?:access|id|auth|session)_?token)\b", re.I)

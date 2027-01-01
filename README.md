@@ -1,0 +1,97 @@
+# pqc-scan
+
+[![tests](https://github.com/adityatandon14/pqc-scan/actions/workflows/test.yml/badge.svg)](https://github.com/adityatandon14/pqc-scan/actions/workflows/test.yml)
+
+Quantum computers will break the encryption most software uses today. NIST has set the dates: RSA, ECDSA, EdDSA and Diffie-Hellman are deprecated after 2030 and not allowed after 2035 ([NIST IR 8547](https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8547.pdf)).
+
+pqc-scan reads a codebase and gives you two lists:
+
+1. **What to replace**, in order. Secrets come first, because someone can record them today and read them later.
+2. **What breaks when you replace it.** The new values are much bigger. An ECDSA signature is 64 bytes, and its replacement is 3,309. Database columns, length checks, cookies and header limits that fit the old size won't fit the new one.
+
+## Try it
+
+```
+git clone https://github.com/adityatandon14/pqc-scan && cd pqc-scan
+python -m pqc_scan example/shop
+```
+
+No dependencies. Python 3.10 or newer. This is the output:
+
+```
+4 files read. 5 uses of encryption that quantum computers break. 5 places that won't fit the replacement.
+
+FIX BEFORE YOU SWITCH: the new values are bigger, and these places assume the old size
+
+  code expects the old signature length: 72 now, about 3,309 needed
+      receipts.py:12
+  public key column too small: 255 now, about 2,604 needed
+      schema.sql:3
+  request header limit is smaller than one signed token: 4,096 now, about 4,712 needed
+      nginx.conf:4
+  signature column too small: 512 now, about 4,412 needed
+      schema.sql:4
+  signed token in a cookie (browsers stop at 4,096 bytes): 4,096 now, about 4,712 needed
+      login.ts:5
+
+REPLACE FIRST: secrets someone can record today and read later
+  Move to ML-KEM-768, run together with X25519. TLS 1.3 calls the pair X25519MLKEM768.
+
+  X25519 (1)
+      receipts.py:19
+  X25519:prime256v1 (1)
+      nginx.conf:3
+
+REPLACE NEXT: signatures, which can be forged once a large quantum computer exists
+  Move to ML-DSA-65. Ask whoever verifies your signatures first: both sides have to understand it.
+
+  ECDSA (2)
+      receipts.py:8
+      receipts.py:14
+  RS256 token (1)
+      login.ts:4
+
+NIST's dates for RSA, ECDSA, EdDSA and Diffie-Hellman: deprecated after 2030, not allowed after 2035 (NIST IR 8547).
+```
+
+It reads Python, Java, Kotlin, JavaScript, TypeScript, Go, SQL, Terraform, nginx, SSH settings and key files. It skips comments, sentences in error messages, HMACs and other things quantum computers don't break.
+
+## Stop new ones in CI
+
+```yaml
+- uses: adityatandon14/pqc-scan@main
+  with:
+    fail-on: secrecy      # or breaks, or any
+```
+
+`--cbom inventory.json` writes the findings in CycloneDX 1.6, the format security teams already collect. `--json` writes everything.
+
+## How good is it?
+
+It was checked against a second method that works differently: follow each file's imports from the standard crypto libraries and list every public-key call. The table shows how many of those pqc-scan also found.
+
+| | Projects used while writing the rules | Projects kept aside until the end |
+|---|---|---|
+| Python | 111 of 117 | 26 of 26 |
+| Go | 124 of 124 | 161 of 162 |
+
+`python measure/run.py` repeats this on the same commits of the same 30 open-source projects.
+
+For false alarms, 100 random findings from the projects kept aside were read one by one, and all 100 pointed at a real use or setting of the algorithm. The first version did worse: about 20 in 100 were only mentions in help text, so sentences are now skipped.
+
+There's no such check for Java, JavaScript or the size list. Those have unit tests only.
+
+**A real example.** Auth.js stores login tokens in MySQL through its Drizzle adapter (version 1.11.3). The `id_token` column holds [2,048 characters](https://github.com/nextauthjs/next-auth/blob/a1a16a5a7780488c7449feece410033f445d0b31/packages/adapter-drizzle/src/lib/mysql.ts#L62). An ML-DSA-65 signature alone takes 4,412. Nothing is wrong today. It stops fitting when a login provider starts signing with ML-DSA.
+
+## What it can't do
+
+- It reads text. It doesn't run your code, so it can't tell whether a line is ever used.
+- It can't see encryption inside libraries, or an algorithm name that arrives from a database or a user.
+- A column called `signature` might hold something else. Each size finding needs a person to look at it.
+- It finds and orders the work. It doesn't change your code.
+
+## Other tools
+
+[CBOMkit](https://github.com/cbomkit/cbomkit), started by IBM, parses Java, Python and Go properly instead of matching text. It's the better choice if you only need an inventory. pqc-scan is for planning the change: what to do first, and what will stop working.
+
+Built with Claude Code, which also did the 100-finding read. MIT licence.
