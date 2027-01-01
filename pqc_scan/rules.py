@@ -12,7 +12,7 @@ from dataclasses import dataclass
 SECRECY, SIGNATURE, KEYS, DONE = "secrecy", "signature", "keys", "done"
 CODE = {".py": "python", ".java": "java", ".kt": "java", ".scala": "java", ".js": "js", ".mjs": "js", ".cjs": "js", ".jsx": "js", ".ts": "js", ".mts": "js", ".tsx": "js", ".go": "go"}
 CONFIG = {".conf": "config", ".cnf": "config", ".yml": "config", ".yaml": "config", ".tf": "config", ".properties": "config", ".toml": "config", ".ini": "config", ".xml": "config"}
-OTHER = {".sql": "sql", ".prisma": "prisma", ".pem": "pem", ".crt": "pem", ".key": "pem", ".cer": "pem"}
+OTHER = {".sql": "sql", ".prisma": "prisma", ".json": "json", ".pem": "pem", ".crt": "pem", ".key": "pem", ".cer": "pem"}
 LANGUAGE = {**CODE, **CONFIG, **OTHER}
 
 
@@ -91,6 +91,10 @@ RULES = [
     r("config", r"^\s*algorithm\s*=\s*\"(RSA|ECDSA|ED25519)\"", "$1", KEYS),
     r("config", r"\b(?:customer_master_key_spec|key_spec)\s*=\s*\"((?:RSA|ECC)_\w+)\"", "$1", KEYS),
     r("pem", r"-----BEGIN (RSA|EC|DSA) PRIVATE KEY-----", "$1", KEYS), r("pem", r"-----BEGIN CERTIFICATE-----", "certificate", SIGNATURE),
+    # JSON: only whole values, such as "alg": "RS256", and published keys (JWKS)
+    r("json", r"\"(RS256|RS384|RS512|PS256|PS384|PS512|ES256|ES384|ES512|ES256K|EdDSA)\"(?!\s*:)", "$1 token", SIGNATURE),
+    r("json", r"\"kty\"\s*:\s*\"(RSA|EC)\"", "$1", KEYS), r("json", r"\"crv\"\s*:\s*\"(Ed25519|Ed448)\"", "$1", SIGNATURE), r("json", r"\"crv\"\s*:\s*\"(X25519|X448)\"", "$1", SECRECY),
+    r("json", r"\"(ML-DSA-\d+|ML-KEM-\d+)\"(?!\s*:)", "$1", DONE),
     # Already quantum-safe
     r("python java js go config", r"\b(ML-KEM-?\d*|MLKEM\d+|X25519MLKEM768|mlkem768x25519\S*|sntrup761x25519\S*)\b", "$1", DONE, re.I),
     r("python java js go config", r"\b(ML-DSA-?\d*|MLDSA\d+|SLH-DSA[-\w]*)\b", "$1", DONE, re.I),

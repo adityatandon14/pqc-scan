@@ -54,7 +54,7 @@ REPLACE NEXT: signatures, which can be forged once a large quantum computer exis
 NIST's dates for RSA, ECDSA, EdDSA and Diffie-Hellman: deprecated after 2030, not allowed after 2035 (NIST IR 8547).
 ```
 
-It reads Python, Java, Kotlin, JavaScript, TypeScript, Go, SQL, Prisma, Terraform, YAML, `.env` files, nginx and Apache settings, SSH settings and key files. It skips comments, sentences in error messages, HMACs and other things quantum computers don't break.
+It reads Python, Java, Kotlin, JavaScript, TypeScript, Go, SQL, Prisma, Terraform, YAML, JSON, `.env` files, nginx and Apache settings, SSH settings and key files. It skips comments, sentences in error messages, HMACs and other things quantum computers don't break.
 
 ## Stop new ones in CI
 
@@ -79,7 +79,7 @@ It was checked against a second method that works differently: follow each file'
 
 For false alarms, 100 random findings from the projects kept aside were read one by one, and all 100 pointed at a real use or setting of the algorithm. The first version did worse: about 20 in 100 were only mentions in help text, so sentences are now skipped.
 
-In January 2027, rules were added for common token, TLS and SSH libraries in Java, Go and Python. They find 750 more places in the same 30 projects. 45 of those, picked at random, were read: 44 were real, and the rule behind the other one was fixed. Later rules for cipher lists, more settings files and columns written over several lines added 35. All 35 were read, and all were real.
+In January 2027, rules were added for common token, TLS and SSH libraries in Java, Go and Python. They find 750 more places in the same 30 projects. 45 of those, picked at random, were read: 44 were real, and the rule behind the other one was fixed. Later rules for cipher lists, more settings files and columns written over several lines added 35. All 35 were read, and all were real. Reading JSON files added 313 more, almost all in test data. 45 of those, picked at random, were read, and all were real.
 
 Key files that only say `PRIVATE KEY` or `PUBLIC KEY` are opened to see which algorithm they're for. There are 89 in those projects. OpenSSL gave the same answer for all 79 it could read. The rest are six ML-DSA keys, which that version of OpenSSL doesn't know, and four locked with a password.
 

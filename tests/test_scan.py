@@ -318,7 +318,23 @@ def test_an_ssh_key_names_its_algorithm(tmp_path):
 
 
 @pytest.mark.parametrize("path, hidden", [("src/main/java/com/example/demo/A.java", False), ("api/src/main/kotlin/com/example/A.kt", False),
-                                          ("examples/api/src/main/java/com/acme/A.java", True), ("src/test/java/com/acme/A.java", True)])
+                                          ("examples/api/src/main/java/com/acme/A.java", True), ("src/test/java/com/acme/A.java", True), ("cmd/.snapshots/A.java", True)])
 def test_a_package_called_example_is_not_an_example(tmp_path, path, hidden):
     p = tmp_path / path; p.parent.mkdir(parents=True); p.write_text('Cipher.getInstance("RSA/ECB/OAEPPadding");')
     assert [u.test for u in scan(tmp_path)["uses"]] == [hidden]
+
+
+@pytest.mark.parametrize("name, code, want", [
+    ("appsettings.json", '{"Jwt": {"Algorithm": "RS256"}}', [("RS256 token", "signature")]),
+    ("jwks.json", '{"keys": [{"kty": "RSA", "alg": "PS256"}]}', [("PS256 token", "signature"), ("RSA", "keys")]),
+    ("jwks.json", '{"kty": "OKP", "crv": "X25519"}', [("X25519", "secrecy")]),
+    ("a.json", '{"alg": "HS256", "note": "We moved off RS256 last year", "RS256": true}', []),
+    ("a.json", '{"alg": "ML-DSA-65"}', [("ML-DSA-65", "done")]),
+])
+def test_json_settings_and_published_keys(tmp_path, name, code, want): assert sorted(found(put(tmp_path, name, code))) == sorted(want)
+
+
+def test_a_big_json_file_on_one_line_is_quick(tmp_path):
+    import time
+    start = time.time(); r = put(tmp_path, "a.json", '{"k": [' + ", ".join(['{"kty": "RSA", "alg": "RS256", "n": "abc def"}'] * 30_000) + "]}")
+    assert len(r["uses"]) == 2 and time.time() - start < 5

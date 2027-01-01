@@ -10,7 +10,7 @@ from pathlib import Path
 from . import rules, sizes
 
 SKIP = {".git", "node_modules", "vendor", "dist", "build", "target", ".venv", "venv", "__pycache__", ".tox", "site-packages", "third_party"}
-TESTS = re.compile(r"(?:^|/)(?:(?:[\w-]*[._-])?tests?|__tests__|[\w-]*testdata|[\w-]*test-?suite[\w-]*|fixtures|spec|examples?|docs?|demos?|tap|test-d|cookbook|testhelpers?|benchmarks?|mocks?)(?:/|$)|(?:^|/)tests?\.\w+$|(?:^|/)test_[^/]+$|[-_.](?:tests?|spec)\.\w+$|Test\.(?:java|kt)$", re.I)
+TESTS = re.compile(r"(?:^|/)(?:(?:[\w-]*[._-])?tests?|__tests__|\.snapshots|__snapshots__|[\w-]*testdata|[\w-]*test-?suite[\w-]*|fixtures|spec|examples?|docs?|demos?|tap|test-d|cookbook|testhelpers?|benchmarks?|mocks?)(?:/|$)|(?:^|/)tests?\.\w+$|(?:^|/)test_[^/]+$|[-_.](?:tests?|spec)\.\w+$|Test\.(?:java|kt)$", re.I)
 MAX_BYTES = 2_000_000
 
 
@@ -64,7 +64,7 @@ def uses(lines: list[str], lang: str, path: str, test: bool) -> list[Use]:
         for rule in active:
             for m in rule.pattern.finditer(line):
                 if m.start() >= own: continue
-                if is_prose(line, m.start(1) if m.groups() and m[1] else m.start(), rule.job == rules.DONE):
+                if lang != "json" and is_prose(line, m.start(1) if m.groups() and m[1] else m.start(), rule.job == rules.DONE):
                     continue
                 name = rule.algorithm.replace("$1", m.group(1).strip() if m.groups() else "")
                 if rule.job == rules.SECRECY and re.search(r"mlkem|ml-kem|sntrup", name, re.I):
@@ -106,7 +106,7 @@ def breaks(lines: list[str], lang: str, path: str, test: bool) -> list[Break]:
     def column(n, kind, name, has, raw, rest):
         needs = sizes.need(kind, raw)
         if has < needs and not rules.NOT_PUBLIC_KEY.search(name) and not (kind == "signature" and re.search(r"primary key|unique", rest, re.I)): add(n, f"{kind} column too small", has, needs)
-    for n, line in enumerate(lines, 1):
+    for n, line in enumerate(lines if lang != "json" else [], 1):
         named = re.search(r"sig|key|jwt|token|column", line, re.I)
         own = len(line); call = whole_call(lines, n) if named and lang in ("python", "js") else line
         for kind, name in rules.NAMES.items() if named else ():
