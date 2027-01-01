@@ -338,3 +338,69 @@ def test_a_big_json_file_on_one_line_is_quick(tmp_path):
     import time
     start = time.time(); r = put(tmp_path, "a.json", '{"k": [' + ", ".join(['{"kty": "RSA", "alg": "RS256", "n": "abc def"}'] * 30_000) + "]}")
     assert len(r["uses"]) == 2 and time.time() - start < 5
+
+
+@pytest.mark.parametrize("name, code, algorithm, job", [
+    ("a.go", "CipherSuites: []uint16{tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256},", "ECDHE", "secrecy"),
+    ("A.java", 'String[] s = {"TLS_DHE_RSA_WITH_AES_256_GCM_SHA384"};', "DHE", "secrecy"),
+    ("a.py", 'ctx.set_ciphers("ECDHE+AESGCM:!aNULL")', "ECDHE", "secrecy"),
+    ("a.ts", "https.createServer({ ciphers: 'ECDHE-RSA-AES128-GCM-SHA256' })", "ECDHE", "secrecy"),
+    ("a.ts", "new CompactEncrypt(p).setProtectedHeader({ alg: 'RSA-OAEP-256', enc: 'A256GCM' })", "RSA-OAEP-256", "secrecy"),
+    ("a.py", 'jwe.encrypt(p, key, algorithm="ECDH-ES+A256KW")', "ECDH-ES+A256KW", "secrecy"),
+    ("a.json", '{"alg": "RSA-OAEP", "enc": "A256GCM"}', "RSA-OAEP", "secrecy"),
+    ("A.java", 'Cipher c = Cipher.getInstance("ECIES");', "ECIES", "secrecy"),
+    ("A.java", "JWSSigner s = new RSASSASigner(key);", "RSA", "signature"),
+    ("A.java", "jwe.encrypt(new ECDHEncrypter(pub));", "ECDH", "secrecy"),
+    ("a.ts", "import { ed25519 } from '@noble/curves/ed25519';\nconst s = ed25519.sign(m, k);", "ed25519", "signature"),
+    ("a.ts", "import { secp256k1 } from '@noble/curves/secp256k1';\nconst s = secp256k1.getSharedSecret(a, b);", "secp256k1", "secrecy"),
+    ("a.js", "const ec = new EC('secp256k1');", "secp256k1", "keys"),
+    ("a.js", "import nacl from 'tweetnacl';\nconst k = nacl.box.keyPair();", "X25519", "secrecy"),
+    ("a.js", "import nacl from 'tweetnacl';\nconst s = nacl.sign.detached(m, k);", "Ed25519", "signature"),
+    ("a.js", "const key = new NodeRSA({ b: 2048 });", "RSA", "keys"),
+    ("a.js", "forge.pki.rsa.generateKeyPair(2048);", "RSA", "keys"),
+    ("a.js", "await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, data);", "RSASSA-PKCS1-v1_5", "signature"),
+    ("a.py", "import rsa\nc = rsa.encrypt(m, pub)", "RSA", "secrecy"),
+    ("a.py", "import rsa\ns = rsa.sign(m, priv, 'SHA-256')", "RSA", "signature"),
+    ("a.py", "from Crypto.Signature import eddsa\ns = eddsa.new(key, 'rfc8032')", "EdDSA", "signature"),
+    ("a.go", "SignatureAlgorithm: x509.ECDSAWithSHA256,", "ECDSA", "signature"),
+    ("a.go", 'import "golang.org/x/crypto/nacl/box"\nout := box.Seal(nil, m, &n, pk, sk)', "X25519", "secrecy"),
+    ("docker.env", "JWT_ALG=RS256", "RS256 token", "signature"),
+])
+def test_finds_more_libraries_and_cipher_lists(tmp_path, name, code, algorithm, job): assert found(put(tmp_path, name, code)) == [(algorithm, job)]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.py", 'ctx.set_ciphers("HIGH:!ECDHE:!DHE")'),
+    ("a.py", "import rsa_tools\nx = tool.sign(m, k)"),
+    ("a.js", "const box = nacl.secretbox(m, n, k);"),                  # a shared key, which is safe
+    ("a.go", "return box.Seal(x)"),                                    # some other box
+    ("a.go", "suite := tls.TLS_AES_128_GCM_SHA256"),
+])
+def test_leaves_lookalikes_alone(tmp_path, name, code): assert found(put(tmp_path, name, code)) == []
+
+
+@pytest.mark.parametrize("name, code, has", [
+    ("a.sql", "ALTER TABLE t ALTER COLUMN signature TYPE varchar(128);", 128),
+    ("a.sql", "ALTER TABLE t ALTER COLUMN signature SET DATA TYPE character varying(128);", 128),
+    ("a.py", "if len(msg.signature) != 64: raise E", 64),
+    ("a.py", "assert len(self.signature) == 64", 64),
+    ("a.go", "if len(msg.Signature) != 64 {", 64),
+    ("a.go", "if len(sig) != ed25519.SignatureSize {", 64),
+    ("A.java", "if (msg.getSignature().length != 64) throw e;", 64),
+    ("a.py", "signature: str = Field(min_length=1, max_length=128)", 128),
+    ("a.ts", "signature: z.string().min(1).max(128),", 128),
+    ("a.ts", "signature: { type: String, maxlength: 128 },", 128),
+    ("A.java", "@NotNull @Size(min = 1, max = 128) private String signature;", 128),
+    ("a.conf", "LimitRequestFieldSize 4094", 4094),
+])
+def test_finds_more_limits(tmp_path, name, code, has): assert [b.has for b in put(tmp_path, name, code)["breaks"]] == [has]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.sql", "CREATE TABLE users (email_signature VARCHAR(500));"),      # the text under an email
+    ("a.py", "signature: str = Field(max_length=8000)"),
+    ("a.ts", "signature: z.string(), name: z.string().max(64),"),
+    ("a.py", "signature: str = Field()\nname: str = Field(max_length=64)"),
+    ("a.conf", "LimitRequestFieldSize 16380"),
+])
+def test_leaves_other_limits_alone(tmp_path, name, code): assert put(tmp_path, name, code)["breaks"] == []

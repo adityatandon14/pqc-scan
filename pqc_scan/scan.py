@@ -43,6 +43,7 @@ def strip_comments(text: str, lang: str) -> list[str]:
     return text.split("\n")
 
 
+TURNED_AWAY = "over the limit an input check allows"
 STRING = re.compile(r"\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|`[^`]*`")
 
 
@@ -103,21 +104,22 @@ def whole_call(lines: list[str], n: int, most: int = 8) -> str:
 def breaks(lines: list[str], lang: str, path: str, test: bool) -> list[Break]:
     out = []
     def add(n, what, has, needs): out.append(Break(path, n, what, has, needs, lines[n - 1].strip()[:160], test))
-    def column(n, kind, name, has, raw, rest):
+    def column(n, kind, name, has, raw, rest, what="column too small"):
         needs = sizes.need(kind, raw)
-        if has < needs and not rules.NOT_PUBLIC_KEY.search(name) and not (kind == "signature" and re.search(r"primary key|unique", rest, re.I)): add(n, f"{kind} column too small", has, needs)
+        if has < needs and not rules.NOT_PUBLIC_KEY.search(name) and not (kind == "signature" and re.search(r"primary key|unique", rest, re.I)): add(n, f"{kind} {what}", has, needs)
     for n, line in enumerate(lines if lang != "json" else [], 1):
         named = re.search(r"sig|key|jwt|token|column", line, re.I)
         own = len(line); call = whole_call(lines, n) if named and lang in ("python", "js") else line
         for kind, name in rules.NAMES.items() if named else ():
-            for langs, pattern in rules.COLUMNS:
+            for langs, pattern in rules.COLUMNS + rules.INPUT_LIMITS:
                 if lang not in langs: continue
+                what = TURNED_AWAY if (langs, pattern) in rules.INPUT_LIMITS else "column too small"
                 for m in re.finditer(pattern.replace("{name}", name), call, re.I):
                     if m.start() > own: continue
                     rest = line[m.end():].split(",")[0] if lang == "sql" else call      # in SQL, "primary key" may belong to another column
-                    column(n, kind, m[1], int(m[m.lastindex]), bool(rules.RAW.search(m[0])), rest)
+                    column(n, kind, m[1], int(m[m.lastindex]), bool(rules.RAW.search(m[0])), rest, what)
         if lang in rules.LENGTH_CHECKS and (m := re.search(rules.LENGTH_CHECKS[lang], line, re.I) or re.search(rules.REVERSED_CHECKS[lang], line, re.I)):
-            add(n, "code expects the old signature length", int(m[1]), sizes.ML_DSA_65["signature"])
+            add(n, "code expects the old signature length", int(m[1]) if m[1].isdigit() else 64, sizes.ML_DSA_65["signature"])
         if lang in rules.BUFFERS and (m := re.search(rules.BUFFERS[lang], line)) and 32 < int(m[m.lastindex]) < sizes.ML_DSA_65["signature"]:
             add(n, "signature buffer too small", int(m[m.lastindex]), sizes.ML_DSA_65["signature"])
         if lang in ("python", "js", "java", "go") and rules.COOKIE.search(line):
@@ -132,7 +134,7 @@ def breaks(lines: list[str], lang: str, path: str, test: bool) -> list[Break]:
         for m in rules.ANNOTATED.finditer(text):
             size, name = rules.ANNOTATED_SIZE.search(m["args"]), m["name"] or m["name2"]
             kind = next((k for k, pattern in rules.NAMES.items() if re.fullmatch(pattern, name, re.I)), None)
-            if size and kind: column(text.count("\n", 0, m.start("args") + size.start()) + 1, kind, name, int(size[1] or size[2]), bool(rules.RAW.search((m["type"] or m["type2"]) + size[0])), m["args"])
+            if size and kind: column(text.count("\n", 0, m.start("args") + size.start()) + 1, kind, name, int(size[1] or size[2]), bool(rules.RAW.search((m["type"] or m["type2"]) + size[0])), m["args"], "column too small" if m["by"] == "Column" else TURNED_AWAY)
     return out
 
 
@@ -142,7 +144,7 @@ def is_test(path: str) -> bool:
 
 
 def language(name: str) -> str | None:
-    if re.fullmatch(r"\.env(?:\.[\w.-]+)?|sshd?_config", name): return "config"
+    if re.fullmatch(r"(?:[\w.-]+)?\.env(?:\.[\w.-]+)?|sshd?_config", name): return "config"
     if re.fullmatch(r"id_(?:rsa|dsa|ecdsa|ed25519)|ssh_host_\w+_key", name): return "pem"
     return rules.LANGUAGE.get(Path(name).suffix.lower())
 
