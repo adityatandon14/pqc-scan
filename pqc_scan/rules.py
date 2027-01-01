@@ -71,6 +71,7 @@ RULES = [
     r("go", r"\becdh\.(?:P256|P384|P521|X25519)\(|\bcurve25519\.(?:X25519|ScalarMult|ScalarBaseMult)\(", "ECDH", SECRECY),
     # Signed tokens, in any code or settings file
     r("python java js go config", r"['\"=:\s\[,](RS256|RS384|RS512|PS256|PS384|PS512|ES256|ES384|ES512|ES256K|EdDSA)['\"\s\],;]", "$1 token", SIGNATURE),
+    r("config", r"[=:\s,](RS256|RS384|RS512|PS256|PS384|PS512|ES256|ES384|ES512|ES256K|EdDSA)$", "$1 token", SIGNATURE),      # alg: RS256, with nothing after it
     # Servers and infrastructure
     r("config", r"\bssl_ecdh_curve\s+([^;]+);", "$1", SECRECY), r("config", r"^\s*KexAlgorithms\s+(\S+)", "$1", SECRECY, re.I),
     r("config", r"\bssl_ciphers\s+[^;]*\b(ECDHE|DHE)\b", "$1", SECRECY),

@@ -34,6 +34,8 @@ def text(result: dict, tests: bool = False, most: int = 5) -> str:
     count = lambda n, one, many: f"{n:,} {one if n == 1 else many}"
     out = [f"{count(result['files'], 'file', 'files')} read. {count(len(todo), 'use', 'uses')} of encryption that quantum computers break. "
            f"{count(len(breaks), 'place', 'places')} that won't fit the replacement.", ""]
+    if hidden := 0 if tests else sum(x.test for x in result["uses"] if x.job != rules.DONE) + sum(x.test for x in result["breaks"]):
+        out[1:1] = [f"{count(hidden, 'more finding is', 'more findings are')} in test, example or documentation folders. Add --tests to see {'it' if hidden == 1 else 'them'}."]
     if breaks:
         out += ["FIX BEFORE YOU SWITCH: the new values are bigger, and these places assume the old size", ""]
         for (what, has, needs), items in _group(breaks, lambda b: (b.what, b.has, b.needs)):

@@ -113,3 +113,28 @@ def test_inventory_follows_the_cyclonedx_standard(tmp_path):
     bom = json.dumps(cbom.build(scan(SHOP)))
     assert validation.JsonStrictValidator(SchemaVersion.V1_6).validate_str(bom) is None
     assert {c["cryptoProperties"]["algorithmProperties"]["nistQuantumSecurityLevel"] for c in json.loads(bom)["components"]} == {0}
+
+
+@pytest.mark.parametrize("name, code", [
+    ("s.sql", "/* signature VARCHAR(64),\n   public_key VARCHAR(64) */"),
+    ("a.yml", "alg: HS256   # was RS256"),
+])
+def test_ignores_block_and_trailing_comments(tmp_path, name, code):
+    r = put(tmp_path, name, code); assert found(r) == [] and r["breaks"] == []
+
+
+def test_a_hash_inside_quotes_is_not_a_comment(tmp_path):
+    assert found(put(tmp_path, "a.yml", 'note: "ticket #12", alg: "RS256"')) == [("RS256 token", "signature")]
+
+
+def test_finds_a_token_setting_at_the_end_of_a_line(tmp_path):
+    assert found(put(tmp_path, "a.yml", "jwt:\n  alg: RS256\n")) == [("RS256 token", "signature")]
+
+
+def test_finds_a_private_key_with_no_file_ending(tmp_path):
+    assert found(put(tmp_path, "id_rsa", "-----BEGIN " + "RSA PRIVATE KEY-----\n")) == [("RSA", "keys")]
+
+
+def test_says_when_findings_are_hidden_in_test_folders(tmp_path):
+    r = put(tmp_path, "docs/a.py", "s = key.sign(m, ec.ECDSA(h))\n")
+    assert "1 more finding is in test" in report.text(r) and "--tests" not in report.text(r, tests=True)

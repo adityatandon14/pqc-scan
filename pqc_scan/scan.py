@@ -32,9 +32,12 @@ def strip_comments(text: str, lang: str) -> list[str]:
         token = re.compile(r"(?P<doc>^[ \t]*[rRbBuU]{0,2}(?:\"\"\".*?\"\"\"|'''.*?'''))|\"\"\".*?\"\"\"|'''.*?'''|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'|(?P<hash>#[^\n]*)", re.S | re.M)
         text = token.sub(lambda m: re.sub(r"[^\n]", " ", m[0]) if m["doc"] or m["hash"] else m[0], text)
     elif lang == "sql":
-        text = re.sub(r"--[^\n]*", "", text)
+        token = re.compile(r"'(?:''|[^'])*'|--[^\n]*|/\*.*?\*/", re.S)
+        text = token.sub(lambda m: re.sub(r"[^\n]", " ", m[0]) if m[0][0] in "-/" else m[0], text)
     elif lang == "config":
         text = re.sub(r"(?m)^[ \t]*[#;][^\n]*", "", text)
+        token = re.compile(r"\"(?:\\.|[^\"\\\n])*\"|'[^'\n]*'|(?<=[ \t])#[^\n]*")      # a # after a space starts a comment, unless it's in quotes
+        text = token.sub(lambda m: "" if m[0][0] == "#" else m[0], text)
     return text.split("\n")
 
 
@@ -93,7 +96,7 @@ def scan(root: str | Path) -> dict:
     if not root.exists(): raise FileNotFoundError(root)
     paths = [root] if root.is_file() else [Path(d, f) for d, dirs, names in os.walk(root) for f in sorted(names) if not (dirs.__setitem__(slice(None), sorted(x for x in dirs if x not in SKIP)))]
     for p in paths:
-        lang = rules.LANGUAGE.get(p.suffix.lower()) or ("config" if p.name in ("sshd_config", "ssh_config", "nginx.conf") else None)
+        lang = rules.LANGUAGE.get(p.suffix.lower()) or ("config" if p.name in ("sshd_config", "ssh_config") else "pem" if re.fullmatch(r"id_(?:rsa|dsa|ecdsa|ed25519)", p.name) else None)
         if not lang or p.is_symlink() or p.stat().st_size > MAX_BYTES or ".min." in p.name or re.search(r"(?:^|[._-])(?:messages|i18n|locale)", p.name): continue
         rel = p.name if root.is_file() else p.relative_to(root).as_posix(); test = bool(TESTS.search(rel)); files += 1
         lines = strip_comments(p.read_text(encoding="utf-8", errors="ignore"), lang)
