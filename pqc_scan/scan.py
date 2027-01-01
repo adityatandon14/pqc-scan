@@ -26,7 +26,7 @@ class Break:
 
 def strip_comments(text: str, lang: str) -> list[str]:
     """Blanks out comments but keeps line numbers. Strings survive, because 'RS256' in a string is a real finding."""
-    if lang in ("java", "js", "go"):
+    if lang in ("java", "js", "go", "prisma"):
         token = re.compile(r"\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|//[^\n]*|/\*.*?\*/", re.S)
         text = token.sub(lambda m: re.sub(r"[^\n]", " ", m[0]) if m[0].startswith("/") else m[0], text)
     elif lang == "python":
@@ -60,7 +60,7 @@ def uses(lines: list[str], lang: str, path: str, test: bool) -> list[Use]:
     active = [rule for rule in rules.RULES if lang in rule.langs and rule.needs in text]
     for n, line in enumerate(lines, 1):
         seen, first, own = set(), len(out), len(line)
-        if lang == "java" and line.rstrip().endswith("(") and n < len(lines): line = line.rstrip() + lines[n].strip()      # the name is often on the next line
+        if lang in ("java", "js") and line.rstrip().endswith("(") and n < len(lines): line = line.rstrip() + lines[n].strip()      # the name is often on the next line
         for rule in active:
             for m in rule.pattern.finditer(line):
                 if m.start() >= own: continue
@@ -82,22 +82,40 @@ def key_files(lines: list[str], path: str, test: bool) -> list[Use]:
     for m in rules.KEY_FILE.finditer(text):
         try: start = base64.b64decode(re.sub(r"\s", "", m[1])[:80] + "==")
         except ValueError: start = b""
-        name, job = next((v for k, v in rules.KEY_TYPES.items() if bytes([6, len(k) // 2]) + bytes.fromhex(k) in start), ("private key, type not readable", rules.KEYS))
+        if "OPENSSH" in m[0]:
+            try: start = base64.b64decode(re.sub(r"\s", "", m[1])[:400])
+            except ValueError: start = b""
+            name, job = next((v for k, v in rules.SSH_TYPES.items() if k in start), ("SSH key, type not readable", rules.KEYS))
+        else: name, job = next((v for k, v in rules.KEY_TYPES.items() if bytes([6, len(k) // 2]) + bytes.fromhex(k) in start), ("private key, type not readable", rules.KEYS))
         out.append(Use(path, text.count("\n", 0, m.start()) + 1, name, job, m[0].split("\n")[0], test))
+    return out
+
+
+def whole_call(lines: list[str], n: int, most: int = 8) -> str:
+    """Line n, joined with the ones after it until its brackets close. Columns are often written over several lines."""
+    out = lines[n - 1]
+    for line in lines[n:n + most]:
+        if sum(map(out.count, "({")) <= sum(map(out.count, ")}")): break
+        out += " " + line.strip()
     return out
 
 
 def breaks(lines: list[str], lang: str, path: str, test: bool) -> list[Break]:
     out = []
     def add(n, what, has, needs): out.append(Break(path, n, what, has, needs, lines[n - 1].strip()[:160], test))
+    def column(n, kind, name, has, raw, rest):
+        needs = sizes.need(kind, raw)
+        if has < needs and not rules.NOT_PUBLIC_KEY.search(name) and not (kind == "signature" and re.search(r"primary key|unique", rest, re.I)): add(n, f"{kind} column too small", has, needs)
     for n, line in enumerate(lines, 1):
-        for kind, name in rules.NAMES.items():
+        named = re.search(r"sig|key|jwt|token|column", line, re.I)
+        own = len(line); call = whole_call(lines, n) if named and lang in ("python", "js") else line
+        for kind, name in rules.NAMES.items() if named else ():
             for langs, pattern in rules.COLUMNS:
                 if lang not in langs: continue
-                for m in re.finditer(pattern.replace("{name}", name), line, re.I):
-                    rest = line[m.end():].split(",")[0] if lang == "sql" else line      # in SQL, "primary key" may belong to another column
-                    has, needs = int(m[m.lastindex]), sizes.need(kind, bool(rules.RAW.search(m[0])))
-                    if has < needs and not rules.NOT_PUBLIC_KEY.search(m[1]) and not (kind == "signature" and re.search(r"primary key|unique", rest, re.I)): add(n, f"{kind} column too small", has, needs)
+                for m in re.finditer(pattern.replace("{name}", name), call, re.I):
+                    if m.start() > own: continue
+                    rest = line[m.end():].split(",")[0] if lang == "sql" else call      # in SQL, "primary key" may belong to another column
+                    column(n, kind, m[1], int(m[m.lastindex]), bool(rules.RAW.search(m[0])), rest)
         if lang in rules.LENGTH_CHECKS and (m := re.search(rules.LENGTH_CHECKS[lang], line, re.I) or re.search(rules.REVERSED_CHECKS[lang], line, re.I)):
             add(n, "code expects the old signature length", int(m[1]), sizes.ML_DSA_65["signature"])
         if lang in rules.BUFFERS and (m := re.search(rules.BUFFERS[lang], line)) and 32 < int(m[m.lastindex]) < sizes.ML_DSA_65["signature"]:
@@ -109,7 +127,29 @@ def breaks(lines: list[str], lang: str, path: str, test: bool) -> list[Break]:
                 if m := re.search(pattern, line, re.I):
                     limit = int(m[1]) * {"k": 1024, "m": 1024 ** 2}.get(m[2].lower(), 1)
                     if limit < sizes.need("token"): add(n, "request header limit is smaller than one signed token", limit, sizes.need("token"))
+    if lang in ("java", "js"):
+        text = "\n".join(lines)
+        for m in rules.ANNOTATED.finditer(text):
+            size, name = rules.ANNOTATED_SIZE.search(m["args"]), m["name"] or m["name2"]
+            kind = next((k for k, pattern in rules.NAMES.items() if re.fullmatch(pattern, name, re.I)), None)
+            if size and kind: column(text.count("\n", 0, m.start("args") + size.start()) + 1, kind, name, int(size[1] or size[2]), bool(rules.RAW.search((m["type"] or m["type2"]) + size[0])), m["args"])
     return out
+
+
+def is_test(path: str) -> bool:
+    """A Java package can be called com.example.demo without being an example, so only the folders above src/main and the file name count."""
+    return bool(TESTS.search(re.sub(r"(^|/)src/main/(?:java|kotlin|scala)/(?:.*/)?", r"\1src/main/", path)))
+
+
+def language(name: str) -> str | None:
+    if re.fullmatch(r"\.env(?:\.[\w.-]+)?|sshd?_config", name): return "config"
+    if re.fullmatch(r"id_(?:rsa|dsa|ecdsa|ed25519)|ssh_host_\w+_key", name): return "pem"
+    return rules.LANGUAGE.get(Path(name).suffix.lower())
+
+
+def read(path: Path) -> str:
+    text = path.read_text(encoding="utf-8", errors="ignore")
+    return path.read_text(encoding="utf-16", errors="ignore") if "\0" in text[:200] and path.read_bytes()[:2] in (b"\xff\xfe", b"\xfe\xff") else text      # SQL Server saves its scripts as UTF-16
 
 
 def scan(root: str | Path) -> dict:
@@ -117,10 +157,10 @@ def scan(root: str | Path) -> dict:
     if not root.exists(): raise FileNotFoundError(root)
     paths = [root] if root.is_file() else [Path(d, f) for d, dirs, names in os.walk(root) for f in sorted(names) if not (dirs.__setitem__(slice(None), sorted(x for x in dirs if x not in SKIP)))]
     for p in paths:
-        lang = rules.LANGUAGE.get(p.suffix.lower()) or ("config" if p.name in ("sshd_config", "ssh_config") else "pem" if re.fullmatch(r"id_(?:rsa|dsa|ecdsa|ed25519)", p.name) else None)
+        lang = language(p.name)
         if not lang or p.is_symlink() or ".min." in p.name or re.search(r"(?:^|[._-])(?:messages|i18n|locale)", p.name): continue
-        rel = p.name if root.is_file() else p.relative_to(root).as_posix(); test = bool(TESTS.search(rel))
-        try: content = None if p.stat().st_size > MAX_BYTES else p.read_text(encoding="utf-8", errors="ignore")
+        rel = p.name if root.is_file() else p.relative_to(root).as_posix(); test = is_test(rel)
+        try: content = None if p.stat().st_size > MAX_BYTES else read(p)
         except OSError: content = None
         if content is None: unread.append(rel); continue
         files += 1; lines = strip_comments(content, lang)

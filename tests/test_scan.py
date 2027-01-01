@@ -254,3 +254,71 @@ def test_says_when_a_file_could_not_be_read(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "read_text", read)
     r = scan(tmp_path); assert found(r) == [("ECDH", "secrecy")] and r["files"] == 1 and r["unread"] == ["b.py", "big.js"]
     assert "2 files weren't read" in report.text(r) and "big.js" in report.text(r)
+
+
+@pytest.mark.parametrize("name, code, has, line", [
+    ("a.sql", "CREATE TABLE [t] ([Signature] [nvarchar](64) NOT NULL)", 64, 1),                     # as SQL Server writes it
+    ("a.py", "signature = Column(\n    String(64),\n    nullable=False)", 64, 1),
+    ("a.py", "signature = models.CharField(\n    max_length=128,\n)", 128, 1),
+    ("a.py", "op.add_column('t', sa.Column(\n    'signature',\n    sa.String(length=64)))", 64, 1),
+    ("A.java", '@Column(name = "sig", length = 64)\n@NotNull\nprivate String signature;', 64, 1),
+    ("A.java", '@Column(\n    nullable = false,\n    length = 255)\nprivate String publicKey;', 255, 3),
+    ("A.kt", "@Column(length = 64)\nlateinit var signature: String", 64, 1),
+    ("a.ts", '@Column({ type: "varchar", length: 64 })\nsignature: string;', 64, 1),
+    ("a.ts", 'credentialPublicKey: varchar("credentialPublicKey", {\n  length: 255,\n}).notNull(),', 255, 1),
+    ("a.ts", "signature: {\n  type: DataTypes.STRING(64),\n},", 64, 1),
+    ("a.js", "table.string('signature', 64)", 64, 1),
+    ("a.go", 'Signature string `gorm:"size:64"`', 64, 1),
+    ("a.prisma", "model A {\n  signature String @db.VarChar(64)\n}", 64, 2),
+    ("a.py", "if len(sig) not in (64, 65): raise E", 64, 1),
+])
+def test_finds_sizes_however_the_column_is_written(tmp_path, name, code, has, line):
+    assert [(b.has, b.line) for b in put(tmp_path, name, code)["breaks"]] == [(has, line)]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.py", "Table('t', m,\n  Column('signature', Text),\n  Column('name', String(20)))"),          # the 20 belongs to another column
+    ("A.java", '@Column(length = 64)\nprivate String name;\nprivate String signature;'),
+    ("A.java", '@Column(length = 64, unique = true)\nprivate String signature;'),
+    ("a.ts", "signature: {\n  type: DataTypes.TEXT,\n},\nname: {\n  type: DataTypes.STRING(20),\n},"),
+    ("a.prisma", "signature String @db.VarChar(5000)\n// signature String @db.VarChar(64)"),
+    ("a.go", 'Signature []byte `gorm:"size:3500"`'),
+])
+def test_does_not_borrow_a_size_from_another_column(tmp_path, name, code): assert put(tmp_path, name, code)["breaks"] == []
+
+
+def test_reads_sql_saved_as_utf16(tmp_path):
+    (tmp_path / "a.sql").write_text("signature varchar(64)", encoding="utf-16"); assert [b.has for b in scan(tmp_path)["breaks"]] == [64]
+
+
+@pytest.mark.parametrize("name, code, algorithm, job", [
+    ("A.java", 'KeyPairGenerator.getInstance("ECDSA", "BC");', "ECDSA", "keys"),
+    ("a.ts", "generateKeyPairSync(\n  'rsa', {})", "rsa", "keys"),
+    ("a.js", "crypto.sign('sha256', data, key)", "RSA, ECDSA or Ed25519", "signature"),
+    (".env", "JWT_ALGORITHM=RS256", "RS256 token", "signature"), (".env.production", "JWT_ALGORITHM=RS256", "RS256 token", "signature"),
+    ("a.tf", 'key_algorithm = "RSA_2048"', "RSA_2048", "keys"), ("a.tf", 'algorithm = "EC_SIGN_P256_SHA256"', "EC_SIGN_P256_SHA256", "signature"),
+    ("a.yaml", "privateKey:\n  algorithm: ECDSA\n  size: 256", "ECDSA", "keys"),
+    ("a.conf", "SSLCipherSuite ECDHE-RSA-AES128-GCM-SHA256", "ECDHE", "secrecy"),
+    ("a.properties", "server.ssl.ciphers=TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256", "ECDHE", "secrecy"),
+    ("n.conf", "ssl_ciphers\n  ECDHE-RSA-AES128-GCM-SHA256;", "ECDHE", "secrecy"),
+    ("sshd_config", "KexAlgorithms=curve25519-sha256", "curve25519-sha256", "secrecy"),
+    ("sshd_config", "HostKeyAlgorithms rsa-sha2-512", "rsa-sha2-512", "signature"),
+])
+def test_finds_more_settings(tmp_path, name, code, algorithm, job): assert found(put(tmp_path, name, code)) == [(algorithm, job)]
+
+
+@pytest.mark.parametrize("name, code", [("sshd_config", "KexAlgorithms -diffie-hellman-group14-sha1"), ("a.conf", "SSLCipherSuite HIGH:!ECDHE-RSA-AES128-SHA"), ("a.js", "crypto.sign(payload, secret)")])
+def test_leaves_removed_algorithms_alone(tmp_path, name, code): assert found(put(tmp_path, name, code)) == []
+
+
+def test_an_ssh_key_names_its_algorithm(tmp_path):
+    import base64
+    body = base64.b64encode(b"openssh-key-v1\0" + bytes(40) + b"\0\0\0\x0bssh-ed25519" + bytes(60)).decode()
+    assert found(put(tmp_path, "ssh_host_ed25519_key", f"-----BEGIN OPENSSH PRIVATE KEY-----\n{body}\n-----END OPENSSH PRIVATE KEY-----\n")) == [("Ed25519", "keys")]
+
+
+@pytest.mark.parametrize("path, hidden", [("src/main/java/com/example/demo/A.java", False), ("api/src/main/kotlin/com/example/A.kt", False),
+                                          ("examples/api/src/main/java/com/acme/A.java", True), ("src/test/java/com/acme/A.java", True)])
+def test_a_package_called_example_is_not_an_example(tmp_path, path, hidden):
+    p = tmp_path / path; p.parent.mkdir(parents=True); p.write_text('Cipher.getInstance("RSA/ECB/OAEPPadding");')
+    assert [u.test for u in scan(tmp_path)["uses"]] == [hidden]
