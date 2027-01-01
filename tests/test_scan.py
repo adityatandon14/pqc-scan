@@ -404,3 +404,44 @@ def test_finds_more_limits(tmp_path, name, code, has): assert [b.has for b in pu
     ("a.conf", "LimitRequestFieldSize 16380"),
 ])
 def test_leaves_other_limits_alone(tmp_path, name, code): assert put(tmp_path, name, code)["breaks"] == []
+
+
+@pytest.mark.parametrize("name, code, line", [
+    ("api.json", '{"properties": {\n  "signature": {"type": "string",\n    "maxLength": 128}}}', 3),
+    ("api.yaml", "properties:\n  signature:\n    type: string\n    maxLength: 128\n  name:\n    type: string\n", 4),
+    ("api.yml", "properties:\n  publicKey: { type: string, maxLength: 128 }\n", 2),
+])
+def test_finds_limits_in_api_schemas(tmp_path, name, code, line): assert [(b.has, b.line) for b in put(tmp_path, name, code)["breaks"]] == [(128, line)]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("api.json", '{"signature": {"type": "string"}, "name": {"type": "string", "maxLength": 64}}'),
+    ("api.yaml", "signature:\n  type: string\nname:\n  type: string\n  maxLength: 64\n"),
+    ("api.yaml", "signature:\n  type: string\n  maxLength: 8000\n"),
+    ("api.yaml", "signature:\n  type: object\n  properties:\n    signer:\n      maxLength: 64\n"),      # a limit on a part of it
+])
+def test_does_not_borrow_a_limit_from_the_next_field(tmp_path, name, code): assert put(tmp_path, name, code)["breaks"] == []
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.conf", "SSLCipherSuite HIGH:!aNULL:kRSA"), ("a.yml", "ciphers: TLS_RSA_WITH_AES_128_GCM_SHA256"), ("a.go", "x := tls.TLS_RSA_WITH_AES_128_GCM_SHA256"),
+])
+def test_finds_rsa_key_exchange(tmp_path, name, code): assert found(put(tmp_path, name, code)) == [("RSA key exchange", "secrecy")]
+
+
+def test_leaves_rsa_key_exchange_alone_when_it_is_off(tmp_path): assert found(put(tmp_path, "a.conf", "SSLCipherSuite HIGH:!kRSA")) == []
+
+
+@pytest.mark.parametrize("code", [
+    "excludedCiphers := []uint16{\n\t// SWEET32\n\ttls.TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA,\n\ttls.TLS_RSA_WITH_3DES_EDE_CBC_SHA,\n}",
+    "c := &tls.Config{\n\tCurvePreferences: []tls.CurveID{\n\t\ttls.X25519MLKEM768,\n\t\ttls.X25519,\n\t\ttls.CurveP256,\n\t},\n}",
+])
+def test_reads_what_a_list_over_several_lines_is_for(tmp_path, code): assert [u for u in found(put(tmp_path, "a.go", code)) if u[1] != "done"] == []
+
+
+@pytest.mark.parametrize("code, count", [
+    ("allowedCiphers := []uint16{\n\ttls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,\n\ttls.TLS_RSA_WITH_AES_128_GCM_SHA256,\n}", 2),
+    ("if cfg.DisableHTTP2 {\n\tc.CipherSuites = append(c.CipherSuites, tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256)\n}", 1),      # a condition, not a list
+    ("c := &tls.Config{\n\tCurvePreferences: []tls.CurveID{\n\t\ttls.X25519,\n\t\ttls.CurveP256,\n\t},\n}\nd := tls.X25519MLKEM768", 2),      # the safe one is somewhere else
+])
+def test_a_list_that_is_in_use_still_counts(tmp_path, code, count): assert len([u for u in found(put(tmp_path, "a.go", code)) if u[1] == "secrecy"]) == count

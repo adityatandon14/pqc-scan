@@ -56,6 +56,21 @@ def is_prose(line: str, at: int, strict: bool = False) -> bool:
     return False
 
 
+SWITCHED_OFF = re.compile(r"exclu|insecure|disab|weak|deny|denied|block|forbid|banned|unsupported|disallow", re.I)
+
+
+def list_around(lines: list[str], n: int, most: int = 60) -> tuple[str, str]:
+    """For line n inside a list written over several lines: the line that opens the list, and everything in it."""
+    depth = lambda x: len(x) - len(x.lstrip())
+    own = depth(lines[n - 1]); inside = lambda x: not x.strip() or depth(x) >= own
+    top = n - 1
+    while top >= 0 and n - top < most and inside(lines[top]): top -= 1
+    if top < 0 or not lines[top].rstrip().endswith(("{", "[", "(")) or re.match(r"[\s}]*(?:if|else|for|func|function|while|switch|case|def|class|try)\b", lines[top]): return "", lines[n - 1]
+    end = n
+    while end < len(lines) and end - n < most and inside(lines[end]): end += 1
+    return lines[top], "\n".join(lines[top:end])
+
+
 def uses(lines: list[str], lang: str, path: str, test: bool) -> list[Use]:
     out, text = [], "\n".join(lines)
     active = [rule for rule in rules.RULES if lang in rule.langs and rule.needs in text]
@@ -67,6 +82,9 @@ def uses(lines: list[str], lang: str, path: str, test: bool) -> list[Use]:
                 if m.start() >= own: continue
                 if lang != "json" and is_prose(line, m.start(1) if m.groups() and m[1] else m.start(), rule.job == rules.DONE):
                     continue
+                if rule.job == rules.SECRECY and lang in ("go", "java", "js", "python") and re.search(r"TLS_|DHE|tls\.", m[0]):
+                    opens, whole = list_around(lines, n)
+                    if SWITCHED_OFF.search(opens) or ("tls.C" in m[0] or "tls.X" in m[0]) and "MLKEM" in whole: continue      # turned off, or already paired with ML-KEM
                 name = rule.algorithm.replace("$1", m.group(1).strip() if m.groups() else "")
                 if rule.job == rules.SECRECY and re.search(r"mlkem|ml-kem|sntrup", name, re.I):
                     continue                                            # a hybrid list: the DONE rule reports it
@@ -129,6 +147,10 @@ def breaks(lines: list[str], lang: str, path: str, test: bool) -> list[Break]:
                 if m := re.search(pattern, line, re.I):
                     limit = int(m[1]) * {"k": 1024, "m": 1024 ** 2}.get(m[2].lower(), 1)
                     if limit < sizes.need("token"): add(n, "request header limit is smaller than one signed token", limit, sizes.need("token"))
+    if lang in rules.SCHEMA_LIMITS and "maxLength" in (text := "\n".join(lines)):
+        for kind, name in rules.NAMES.items():
+            for m in re.finditer(rules.SCHEMA_LIMITS[lang].replace("{name}", name), text, re.M):
+                column(text.count("\n", 0, m.start("size")) + 1, kind, m["name"], int(m["size"]), False, "", TURNED_AWAY)
     if lang in ("java", "js"):
         text = "\n".join(lines)
         for m in rules.ANNOTATED.finditer(text):

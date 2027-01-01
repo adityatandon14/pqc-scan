@@ -93,6 +93,7 @@ RULES = [
     r("go", r"^(?!.*MLKEM).*?\btls\.(CurveP256|CurveP384|CurveP521|X25519)\b", "$1", SECRECY),
     r("python", r"\.set_ecdh_curve\(", "ECDH", SECRECY),
     r("python java js go", r"\bTLS_(ECDHE|DHE)_(?:RSA|ECDSA|DSS)_WITH_", "$1", SECRECY),
+    r("python java js go config", r"(?<![!\w-])(?:tls\.)?TLS_RSA_WITH_|(?<![!\w-])kRSA\b", "RSA key exchange", SECRECY),
     r("python java js go", r"['\":+\s](ECDHE|DHE)(?:-(?:RSA|ECDSA)-|\+(?:AES|CHACHA))", "$1", SECRECY),      # OpenSSL's names for them
     r("python", r"\b(RSA|ECDSA|Ed25519)Key\.(?:generate|from_private_key(?:_file)?)\(", "$1", KEYS, needs="paramiko"),
     # Servers and infrastructure
@@ -144,6 +145,11 @@ INPUT_LIMITS = [
     (("js",), r"\b({name})\b\s*:\s*z\.string\(\)(?:\.\w+\([^()]*\))*?\.(?:max|length)\(\s*(\d+)"),
     (("js",), r"\b({name})\b\s*:\s*\{[^{}]*\bmax[lL]ength\s*:\s*(\d+)"),
 ]
+# The same in an API schema: "signature": {"type": "string", "maxLength": 128}, or the YAML version over several lines
+SCHEMA_LIMITS = {
+    "json": r"\"(?P<name>{name})\"\s*:\s*\{[^{}]*?\"maxLength\"\s*:\s*(?P<size>\d+)",
+    "config": r"^(?P<indent>[ ]*)(?P<name>{name}):(?:[ ]*\{[^{}\n]*?|[ ]*\n(?P<child>(?P=indent)[ ]+)(?:[^ \n][^\n]*\n(?:(?P=child)[^\n]*\n)*?(?P=child))?)\bmaxLength:[ ]*(?P<size>\d+)",
+}
 # The size is above the field: @Column(length = 64) private String signature; in Java and Kotlin, or @Column({ length: 64 }) signature: string; in TypeORM
 _ARGS = r"\([^()]*(?:\([^()]*\)[^()]*)*\)"
 ANNOTATED = re.compile(rf"@(?P<by>Column|Size|Length|MaxLength)(?P<args>{_ARGS})(?:\s*@[\w.]+(?:{_ARGS})?)*\s*(?:(?:private|protected|public|final|static|readonly|lateinit|var|val|open|override)\s+)*"
