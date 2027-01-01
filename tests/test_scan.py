@@ -138,3 +138,38 @@ def test_finds_a_private_key_with_no_file_ending(tmp_path):
 def test_says_when_findings_are_hidden_in_test_folders(tmp_path):
     r = put(tmp_path, "docs/a.py", "s = key.sign(m, ec.ECDSA(h))\n")
     assert "1 more finding is in test" in report.text(r) and "--tests" not in report.text(r, tests=True)
+
+
+@pytest.mark.parametrize("name, code, algorithm, job", [
+    ("A.java", "JWSAlgorithm a = JWSAlgorithm.RS256;", "RS256 token", "signature"),
+    ("A.java", "b.signWith(key, SignatureAlgorithm.ES256);", "ES256 token", "signature"),
+    ("a.go", "tok := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)", "RS256 token", "signature"),
+    ("a.go", "c := &tls.Config{CurvePreferences: []tls.CurveID{tls.X25519, tls.CurveP256}}", "X25519", "secrecy"),
+    ("a.py", 'ctx.set_ecdh_curve("prime256v1")', "ECDH", "secrecy"),
+    ("a.py", "import paramiko\nk = paramiko.RSAKey.generate(2048)", "RSA", "keys"),
+    ("a.ts", "const alg = `RS256`;", "RS256 token", "signature"),
+])
+def test_finds_common_library_names(tmp_path, name, code, algorithm, job):
+    assert found(put(tmp_path, name, code)) == [(algorithm, job)]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("A.java", "b.signWith(key, SignatureAlgorithm.HS256);"),
+    ("a.go", "c := []tls.CurveID{tls.X25519MLKEM768, tls.X25519}"),
+    ("a.py", "k = cache.RSAKey.generate(1)"),
+])
+def test_leaves_safe_library_names_alone(tmp_path, name, code):
+    assert [f for f in found(put(tmp_path, name, code)) if f[1] != "done"] == []
+
+
+@pytest.mark.parametrize("name, code", [("v.py", "if 64 != len(signature): raise E"), ("v.ts", "if (64 !== signature.length) {}"), ("V.java", "if (64 != signature.length) {}"), ("v.go", "if 64 != len(sig) {")])
+def test_finds_a_length_check_with_the_number_first(tmp_path, name, code):
+    assert [b.has for b in put(tmp_path, name, code)["breaks"]] == [64]
+
+
+def test_one_ssh_setting_is_one_finding(tmp_path):
+    assert found(put(tmp_path, "sshd_config", "KexAlgorithms curve25519-sha256,ecdh-sha2-nistp256")) == [("curve25519-sha256,ecdh-sha2-nistp256", "secrecy")]
+
+
+def test_backticks_in_api_docs_are_text_not_settings(tmp_path):
+    assert found(put(tmp_path, "openapi.yaml", "description: Supports `RS256`, `ES256` and `HS512`")) == []

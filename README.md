@@ -79,6 +79,8 @@ It was checked against a second method that works differently: follow each file'
 
 For false alarms, 100 random findings from the projects kept aside were read one by one, and all 100 pointed at a real use or setting of the algorithm. The first version did worse: about 20 in 100 were only mentions in help text, so sentences are now skipped.
 
+In January 2027, rules were added for common token, TLS and SSH libraries in Java, Go and Python. They find 750 more places in the same 30 projects. 45 of those, picked at random, were read: 44 were real, and the rule behind the other one was fixed.
+
 There's no such check for Java, JavaScript or the size list. Those have unit tests only.
 
 **A real example.** Auth.js stores login tokens in MySQL through its Drizzle adapter (version 1.11.3). The `id_token` column holds [2,048 characters](https://github.com/nextauthjs/next-auth/blob/a1a16a5a7780488c7449feece410033f445d0b31/packages/adapter-drizzle/src/lib/mysql.ts#L62). An ML-DSA-65 signature alone takes 4,412. Nothing is wrong today. It stops fitting when a login provider starts signing with ML-DSA.

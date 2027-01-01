@@ -56,7 +56,7 @@ def uses(lines: list[str], lang: str, path: str, test: bool) -> list[Use]:
     out, text = [], "\n".join(lines)
     active = [rule for rule in rules.RULES if lang in rule.langs and rule.needs in text]
     for n, line in enumerate(lines, 1):
-        seen = set()
+        seen, first = set(), len(out)
         for rule in active:
             for m in rule.pattern.finditer(line):
                 if is_prose(line, m.start(1) if m.groups() and m[1] else m.start()):
@@ -66,6 +66,8 @@ def uses(lines: list[str], lang: str, path: str, test: bool) -> list[Use]:
                     continue                                            # a hybrid list: the DONE rule reports it
                 if (name, rule.job) not in seen:
                     seen.add((name, rule.job)); out.append(Use(path, n, name, rule.job, line.strip()[:160], test))
+        lists = [u for u in out[first:] if u.job == rules.SECRECY and re.search(r"[,:]", u.algorithm)]
+        out[first:] = [u for u in out[first:] if not any(u is not x and u.algorithm in re.split(r"[,:]", x.algorithm) for x in lists)]   # one setting, one finding
     return out
 
 
@@ -77,7 +79,7 @@ def breaks(lines: list[str], lang: str, path: str, test: bool) -> list[Break]:
             for langs, pattern in rules.COLUMNS:
                 if lang in langs and (m := re.search(pattern.replace("{name}", name), line, re.I)) and not rules.NOT_PUBLIC_KEY.search(m[1]) and not (kind == "signature" and re.search(r"primary key|unique", line, re.I)) and int(m[m.lastindex]) < sizes.need(kind):
                     add(n, f"{kind} column too small", int(m[m.lastindex]), sizes.need(kind)); break
-        if lang in rules.LENGTH_CHECKS and (m := re.search(rules.LENGTH_CHECKS[lang], line, re.I)):
+        if lang in rules.LENGTH_CHECKS and (m := re.search(rules.LENGTH_CHECKS[lang], line, re.I) or re.search(rules.REVERSED_CHECKS[lang], line, re.I)):
             add(n, "code expects the old signature length", int(m[1]), sizes.ML_DSA_65["signature"])
         if lang in rules.BUFFERS and (m := re.search(rules.BUFFERS[lang], line)) and 32 < int(m[2]) < sizes.ML_DSA_65["signature"]:
             add(n, "signature buffer too small", int(m[2]), sizes.ML_DSA_65["signature"])

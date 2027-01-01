@@ -72,6 +72,13 @@ RULES = [
     # Signed tokens, in any code or settings file
     r("python java js go config", r"['\"=:\s\[,](RS256|RS384|RS512|PS256|PS384|PS512|ES256|ES384|ES512|ES256K|EdDSA)['\"\s\],;]", "$1 token", SIGNATURE),
     r("config", r"[=:\s,](RS256|RS384|RS512|PS256|PS384|PS512|ES256|ES384|ES512|ES256K|EdDSA)$", "$1 token", SIGNATURE),      # alg: RS256, with nothing after it
+    r("js", r"`(RS256|RS384|RS512|PS256|PS384|PS512|ES256|ES384|ES512|ES256K|EdDSA)`", "$1 token", SIGNATURE),
+    r("java", r"\b(?:JWSAlgorithm|SignatureAlgorithm|Jwts\.SIG)\.(?:Family\.)?(RS256|RS384|RS512|PS256|PS384|PS512|ES256|ES384|ES512|ES256K|EdDSA)\b", "$1 token", SIGNATURE),
+    r("go", r"\b(?:jwt|jwa|jose)\.(?:SigningMethod)?(RS256|RS384|RS512|PS256|PS384|PS512|ES256|ES384|ES512|ES256K|EdDSA)\b", "$1 token", SIGNATURE),
+    # TLS and SSH settings made in code. A list that already has an ML-KEM pair in it is fine.
+    r("go", r"^(?!.*MLKEM).*?\btls\.(CurveP256|CurveP384|CurveP521|X25519)\b", "$1", SECRECY),
+    r("python", r"\.set_ecdh_curve\(", "ECDH", SECRECY),
+    r("python", r"\b(RSA|ECDSA|Ed25519)Key\.(?:generate|from_private_key(?:_file)?)\(", "$1", KEYS, needs="paramiko"),
     # Servers and infrastructure
     r("config", r"\bssl_ecdh_curve\s+([^;]+);", "$1", SECRECY), r("config", r"^\s*KexAlgorithms\s+(\S+)", "$1", SECRECY, re.I),
     r("config", r"\bssl_ciphers\s+[^;]*\b(ECDHE|DHE)\b", "$1", SECRECY),
@@ -98,6 +105,10 @@ LENGTH_CHECKS = {
     "java": r"\b\w*(?:sig|signature)\w*\.length(?:\(\))?\s*(?:==|!=|<=|>)\s*(64|70|71|72|96|128|132|256|384|512)\b",
     "go": r"\blen\(\s*\w*(?:sig|signature)\w*\s*\)\s*(?:==|!=|<=|>)\s*(64|70|71|72|96|128|132|256|384|512)\b",
 }
+# The same checks with the number first: 64 != len(signature)
+REVERSED_CHECKS = {lang: r"(?<![\w.])(64|70|71|72|96|128|132|256|384|512)\s*(?:===?|!==?|>=|<)\s*" + what for lang, what in {
+    "python": r"len\(\s*\w*(?:sig|signature)\w*\s*\)", "go": r"len\(\s*\w*(?:sig|signature)\w*\s*\)",
+    "js": r"\w*(?:sig|signature)\w*\.(?:length|byteLength)\b", "java": r"\w*(?:sig|signature)\w*\.length\b"}.items()}
 BUFFERS = {"go": r"\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s+\[(\d+)\]byte", "java": r"\bbyte\s*\[\]\s*(\w*(?:[sS]ig|[sS]ignature)\w*)\s*=\s*new\s+byte\s*\[\s*(\d+)\s*\]"}
 HEADER_LIMITS = [r"\blarge_client_header_buffers\s+\d+\s+(\d+)(k?)", r"max-http-(?:request-)?header-size\s*[:=]\s*['\"]?(\d+)\s*(k?)", r"maxHttpHeaderSize\s*=\s*\"(\d+)(k?)\""]
 COOKIE = re.compile(r"(?:set_cookie|setCookie|res\.cookie|cookies\(?\)?\.set)\(.*\b(?:\w*jwt\w*|(?:access|id|auth|session)_?token)\b", re.I)
