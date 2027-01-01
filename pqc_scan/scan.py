@@ -1,6 +1,7 @@
 """Reads a folder and returns two lists: encryption to replace, and code that won't survive the replacement."""
 from __future__ import annotations
 
+import base64
 import os
 import re
 from dataclasses import asdict, dataclass
@@ -35,6 +36,7 @@ def strip_comments(text: str, lang: str) -> list[str]:
         token = re.compile(r"'(?:''|[^'])*'|--[^\n]*|/\*.*?\*/", re.S)
         text = token.sub(lambda m: re.sub(r"[^\n]", " ", m[0]) if m[0][0] in "-/" else m[0], text)
     elif lang == "config":
+        text = re.sub(r"(?s)<!--.*?-->", lambda m: re.sub(r"[^\n]", " ", m[0]), text)
         text = re.sub(r"(?m)^[ \t]*[#;][^\n]*", "", text)
         token = re.compile(r"\"(?:\\.|[^\"\\\n])*\"|'[^'\n]*'|(?<=[ \t])#[^\n]*")      # a # after a space starts a comment, unless it's in quotes
         text = token.sub(lambda m: "" if m[0][0] == "#" else m[0], text)
@@ -44,11 +46,12 @@ def strip_comments(text: str, lang: str) -> list[str]:
 STRING = re.compile(r"\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|`[^`]*`")
 
 
-def is_prose(line: str, at: int) -> bool:
-    """True if the match sits in a sentence, such as an error message or help text. That's a mention, not a use."""
+def is_prose(line: str, at: int, strict: bool = False) -> bool:
+    """True if the match sits in a sentence, such as an error message or help text. That's a mention, not a use.
+    `strict` also counts text without spaces, such as the path /truststores-ml-dsa/roots.pem."""
     for s in STRING.finditer(line):
         if s.start() <= at < s.end():
-            return len(re.findall(r"[^\W\d_]{2,}", re.sub(r"[\w-]*\d[\w-]*", "", s[0]))) >= 3
+            return (strict or " " in s[0]) and len(re.findall(r"[^\W\d_]{2,}", re.sub(r"[\w-]*\d[\w-]*", "", s[0]))) >= 3
     return False
 
 
@@ -56,10 +59,12 @@ def uses(lines: list[str], lang: str, path: str, test: bool) -> list[Use]:
     out, text = [], "\n".join(lines)
     active = [rule for rule in rules.RULES if lang in rule.langs and rule.needs in text]
     for n, line in enumerate(lines, 1):
-        seen, first = set(), len(out)
+        seen, first, own = set(), len(out), len(line)
+        if lang == "java" and line.rstrip().endswith("(") and n < len(lines): line = line.rstrip() + lines[n].strip()      # the name is often on the next line
         for rule in active:
             for m in rule.pattern.finditer(line):
-                if is_prose(line, m.start(1) if m.groups() and m[1] else m.start()):
+                if m.start() >= own: continue
+                if is_prose(line, m.start(1) if m.groups() and m[1] else m.start(), rule.job == rules.DONE):
                     continue
                 name = rule.algorithm.replace("$1", m.group(1).strip() if m.groups() else "")
                 if rule.job == rules.SECRECY and re.search(r"mlkem|ml-kem|sntrup", name, re.I):
@@ -71,39 +76,57 @@ def uses(lines: list[str], lang: str, path: str, test: bool) -> list[Use]:
     return out
 
 
+def key_files(lines: list[str], path: str, test: bool) -> list[Use]:
+    """Keys that don't say what they are on their first line. The algorithm is a number near the start of the contents."""
+    out, text = [], "\n".join(lines)
+    for m in rules.KEY_FILE.finditer(text):
+        try: start = base64.b64decode(re.sub(r"\s", "", m[1])[:80] + "==")
+        except ValueError: start = b""
+        name, job = next((v for k, v in rules.KEY_TYPES.items() if bytes([6, len(k) // 2]) + bytes.fromhex(k) in start), ("private key, type not readable", rules.KEYS))
+        out.append(Use(path, text.count("\n", 0, m.start()) + 1, name, job, m[0].split("\n")[0], test))
+    return out
+
+
 def breaks(lines: list[str], lang: str, path: str, test: bool) -> list[Break]:
     out = []
     def add(n, what, has, needs): out.append(Break(path, n, what, has, needs, lines[n - 1].strip()[:160], test))
     for n, line in enumerate(lines, 1):
         for kind, name in rules.NAMES.items():
             for langs, pattern in rules.COLUMNS:
-                if lang in langs and (m := re.search(pattern.replace("{name}", name), line, re.I)) and not rules.NOT_PUBLIC_KEY.search(m[1]) and not (kind == "signature" and re.search(r"primary key|unique", line, re.I)) and int(m[m.lastindex]) < sizes.need(kind):
-                    add(n, f"{kind} column too small", int(m[m.lastindex]), sizes.need(kind)); break
+                if lang not in langs: continue
+                for m in re.finditer(pattern.replace("{name}", name), line, re.I):
+                    rest = line[m.end():].split(",")[0] if lang == "sql" else line      # in SQL, "primary key" may belong to another column
+                    has, needs = int(m[m.lastindex]), sizes.need(kind, bool(rules.RAW.search(m[0])))
+                    if has < needs and not rules.NOT_PUBLIC_KEY.search(m[1]) and not (kind == "signature" and re.search(r"primary key|unique", rest, re.I)): add(n, f"{kind} column too small", has, needs)
         if lang in rules.LENGTH_CHECKS and (m := re.search(rules.LENGTH_CHECKS[lang], line, re.I) or re.search(rules.REVERSED_CHECKS[lang], line, re.I)):
             add(n, "code expects the old signature length", int(m[1]), sizes.ML_DSA_65["signature"])
-        if lang in rules.BUFFERS and (m := re.search(rules.BUFFERS[lang], line)) and 32 < int(m[2]) < sizes.ML_DSA_65["signature"]:
-            add(n, "signature buffer too small", int(m[2]), sizes.ML_DSA_65["signature"])
+        if lang in rules.BUFFERS and (m := re.search(rules.BUFFERS[lang], line)) and 32 < int(m[m.lastindex]) < sizes.ML_DSA_65["signature"]:
+            add(n, "signature buffer too small", int(m[m.lastindex]), sizes.ML_DSA_65["signature"])
         if lang in ("python", "js", "java", "go") and rules.COOKIE.search(line):
             add(n, "signed token in a cookie (browsers stop at 4,096 bytes)", 4096, sizes.need("token"))
         if lang == "config":
             for pattern in rules.HEADER_LIMITS:
                 if m := re.search(pattern, line, re.I):
-                    limit = int(m[1]) * (1024 if m[2] else 1)
+                    limit = int(m[1]) * {"k": 1024, "m": 1024 ** 2}.get(m[2].lower(), 1)
                     if limit < sizes.need("token"): add(n, "request header limit is smaller than one signed token", limit, sizes.need("token"))
     return out
 
 
 def scan(root: str | Path) -> dict:
-    root = Path(root); found, broken, files = [], [], 0
+    root = Path(root); found, broken, unread, files = [], [], [], 0
     if not root.exists(): raise FileNotFoundError(root)
     paths = [root] if root.is_file() else [Path(d, f) for d, dirs, names in os.walk(root) for f in sorted(names) if not (dirs.__setitem__(slice(None), sorted(x for x in dirs if x not in SKIP)))]
     for p in paths:
         lang = rules.LANGUAGE.get(p.suffix.lower()) or ("config" if p.name in ("sshd_config", "ssh_config") else "pem" if re.fullmatch(r"id_(?:rsa|dsa|ecdsa|ed25519)", p.name) else None)
-        if not lang or p.is_symlink() or p.stat().st_size > MAX_BYTES or ".min." in p.name or re.search(r"(?:^|[._-])(?:messages|i18n|locale)", p.name): continue
-        rel = p.name if root.is_file() else p.relative_to(root).as_posix(); test = bool(TESTS.search(rel)); files += 1
-        lines = strip_comments(p.read_text(encoding="utf-8", errors="ignore"), lang)
+        if not lang or p.is_symlink() or ".min." in p.name or re.search(r"(?:^|[._-])(?:messages|i18n|locale)", p.name): continue
+        rel = p.name if root.is_file() else p.relative_to(root).as_posix(); test = bool(TESTS.search(rel))
+        try: content = None if p.stat().st_size > MAX_BYTES else p.read_text(encoding="utf-8", errors="ignore")
+        except OSError: content = None
+        if content is None: unread.append(rel); continue
+        files += 1; lines = strip_comments(content, lang)
+        if lang == "pem": found += key_files(lines, rel, test)
         found += uses(lines, lang, rel, test); broken += breaks(lines, lang, rel, test)
-    return {"root": str(root), "files": files, "uses": found, "breaks": broken}
+    return {"root": str(root), "files": files, "uses": found, "breaks": broken, "unread": unread}
 
 
 def as_dict(r: dict) -> dict:

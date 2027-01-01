@@ -54,16 +54,16 @@ RULES = [
     r("java", r"\bKeyAgreement\.getInstance\(\s*\"([^\"]+)\"", "$1", SECRECY),
     r("java", r"\bCipher\.getInstance\(\s*\"(RSA)\b", "RSA", SECRECY),
     r("java", r"\bSignature\.getInstance\(\s*\"([^\"]*(?:RSA|DSA|Ed25519|Ed448|PSS)[^\"]*)\"", "$1", SIGNATURE),
-    r("java", r"\bKey(?:PairGenerator|Factory)\.getInstance\(\s*\"(RSA|EC|DSA|DH|DiffieHellman|X25519|Ed25519|XDH|EdDSA)\"", "$1", KEYS),
+    r("java", r"\bKey(?:PairGenerator|Factory)\.getInstance\(\s*\"(RSA|EC|DSA|DH|DiffieHellman|X25519|X448|Ed25519|Ed448|XDH|EdDSA)\"", "$1", KEYS),
     r("java", r"\b(?:Signature|KeyAgreement|KeyPairGenerator)\.getInstance\(\s*[A-Za-z_]", "chosen at runtime", KEYS),
     r("java", r"\bAlgorithm\.((?:RSA|ECDSA)(?:256|384|512))\(", "$1", SIGNATURE),
     # JavaScript and TypeScript
     r("js", r"\bgenerateKeyPair(?:Sync)?\(\s*['\"](rsa|rsa-pss|ec|dsa|dh|ed25519|ed448|x25519|x448)['\"]", "$1", KEYS),
     r("js", r"\bcreateECDH\(", "ECDH", SECRECY), r("js", r"\bcreateDiffieHellman(?:Group)?\(|\bgetDiffieHellman\(", "Diffie-Hellman", SECRECY),
     r("js", r"\b(?:publicEncrypt|privateDecrypt)\(", "RSA", SECRECY),
-    r("js", r"\bcreate(?:Sign|Verify)\(\s*['\"](?:RSA-)?(SHA\d+)['\"]", "RSA or ECDSA with $1", SIGNATURE),
-    r("js", r"\bname:\s*['\"](RSA-OAEP|ECDH|X25519)['\"]", "$1", SECRECY),
-    r("js", r"\bname:\s*['\"](RSASSA-PKCS1-v1_5|RSA-PSS|ECDSA|Ed25519)['\"]", "$1", SIGNATURE),
+    r("js", r"\bcreate(?:Sign|Verify)\(\s*['\"](?:RSA-)?(SHA\d+)(?:WithRSAEncryption)?['\"]", "RSA or ECDSA with $1", SIGNATURE, re.I),
+    r("js", r"\bname['\"]?:\s*['\"](RSA-OAEP|ECDH|X25519)['\"]", "$1", SECRECY),
+    r("js", r"\bname['\"]?:\s*['\"](RSASSA-PKCS1-v1_5|RSA-PSS|ECDSA|Ed25519)['\"]", "$1", SIGNATURE),
     # Go
     r("go", r"\brsa\.(?:EncryptOAEP|EncryptPKCS1v15|DecryptOAEP|DecryptPKCS1v15)\(", "RSA", SECRECY),
     r("go", r"\brsa\.(?:SignPKCS1v15|SignPSS|VerifyPKCS1v15|VerifyPSS)\(", "RSA", SIGNATURE), r("go", r"\brsa\.GenerateKey\(", "RSA", KEYS),
@@ -81,7 +81,7 @@ RULES = [
     r("python", r"\b(RSA|ECDSA|Ed25519)Key\.(?:generate|from_private_key(?:_file)?)\(", "$1", KEYS, needs="paramiko"),
     # Servers and infrastructure
     r("config", r"\bssl_ecdh_curve\s+([^;]+);", "$1", SECRECY), r("config", r"^\s*KexAlgorithms\s+(\S+)", "$1", SECRECY, re.I),
-    r("config", r"\bssl_ciphers\s+[^;]*\b(ECDHE|DHE)\b", "$1", SECRECY),
+    r("config", r"\bssl_ciphers\s+[^;]*(?<![!\w-])(ECDHE|DHE)\b", "$1", SECRECY),
     r("config", r"^\s*algorithm\s*=\s*\"(RSA|ECDSA|ED25519)\"", "$1", KEYS),
     r("config", r"\b(?:customer_master_key_spec|key_spec)\s*=\s*\"((?:RSA|ECC)_\w+)\"", "$1", KEYS),
     r("pem", r"-----BEGIN (RSA|EC|DSA|OPENSSH) PRIVATE KEY-----", "$1", KEYS), r("pem", r"-----BEGIN CERTIFICATE-----", "certificate", SIGNATURE),
@@ -93,6 +93,13 @@ RULES = [
 NAMES = {"signature": r"(?:\w*_)?(?:signature|sig)(?:_\w+)?|\w*[sS]ignature", "public key": r"(?:\w*_)?(?:public_?key|pub_?key)(?:_\w+)?|\w*[pP]ublicKey", "token": r"(?:\w*_)?(?:jwt|access_token|id_token|auth_token)|\w*(?:Jwt|AccessToken|IdToken|AuthToken)"}
 # Names that say the value is an HMAC or a hash. Quantum computers don't break those, so their columns can stay.
 NOT_PUBLIC_KEY = re.compile(r"hmac|webhook|hash|digest|checksum|(?:token|code|cookie|session|url|request|challenge)_?signature", re.I)
+# A key file that only says "PRIVATE KEY" names its algorithm inside, as a number (an OID).
+KEY_FILE = re.compile(r"-----BEGIN (?:ENCRYPTED )?(?:PRIVATE|PUBLIC) KEY-----([^-]*)")
+KEY_TYPES = {"2a864886f70d010101": ("RSA", KEYS), "2a8648ce3d0201": ("elliptic curve", KEYS), "2a8648ce380401": ("DSA", SIGNATURE), "2a864886f70d010301": ("Diffie-Hellman", SECRECY),
+             "2b656e": ("X25519", SECRECY), "2b656f": ("X448", SECRECY), "2b6570": ("Ed25519", SIGNATURE), "2b6571": ("Ed448", SIGNATURE),
+             **{f"6086480165030403{n}": (f"ML-DSA-{size}", DONE) for n, size in (("11", 44), ("12", 65), ("13", 87))},
+             **{f"6086480165030404{n}": (f"ML-KEM-{size}", DONE) for n, size in (("01", 512), ("02", 768), ("03", 1024))}}
+RAW = re.compile(r"binary", re.I)       # these columns hold bytes, not base64 text, so they can be smaller
 # The size is always the last group, and it's compared with what the new algorithm needs.
 COLUMNS = [
     (("sql",), r"[\"`\[]?\b({name})\b[\"`\]]?\s+(?:n?varchar2?|n?char|varbinary|binary|character varying)\s*\(\s*(\d+)"),
@@ -109,6 +116,6 @@ LENGTH_CHECKS = {
 REVERSED_CHECKS = {lang: r"(?<![\w.])(64|70|71|72|96|128|132|256|384|512)\s*(?:===?|!==?|>=|<)\s*" + what for lang, what in {
     "python": r"len\(\s*\w*(?:sig|signature)\w*\s*\)", "go": r"len\(\s*\w*(?:sig|signature)\w*\s*\)",
     "js": r"\w*(?:sig|signature)\w*\.(?:length|byteLength)\b", "java": r"\w*(?:sig|signature)\w*\.length\b"}.items()}
-BUFFERS = {"go": r"\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s+\[(\d+)\]byte", "java": r"\bbyte\s*\[\]\s*(\w*(?:[sS]ig|[sS]ignature)\w*)\s*=\s*new\s+byte\s*\[\s*(\d+)\s*\]"}
-HEADER_LIMITS = [r"\blarge_client_header_buffers\s+\d+\s+(\d+)(k?)", r"max-http-(?:request-)?header-size\s*[:=]\s*['\"]?(\d+)\s*(k?)", r"maxHttpHeaderSize\s*=\s*\"(\d+)(k?)\""]
+BUFFERS = {"go": r"\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s+\[(\d+)\]byte|\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*:?=\s*make\(\[\]byte,\s*(\d+)\)", "java": r"\bbyte\s*\[\]\s*(\w*(?:[sS]ig|[sS]ignature)\w*)\s*=\s*new\s+byte\s*\[\s*(\d+)\s*\]"}
+HEADER_LIMITS = [r"\blarge_client_header_buffers\s+\d+\s+(\d+)([km]?)", r"max-http-(?:request-)?header-size\s*[:=]\s*['\"]?(\d+)\s*([km]?)", r"maxHttpHeaderSize\s*=\s*\"(\d+)([km]?)\""]
 COOKIE = re.compile(r"(?:set_cookie|setCookie|res\.cookie|cookies\(?\)?\.set)\(.*\b(?:\w*jwt\w*|(?:access|id|auth|session)_?token)\b", re.I)

@@ -81,6 +81,8 @@ For false alarms, 100 random findings from the projects kept aside were read one
 
 In January 2027, rules were added for common token, TLS and SSH libraries in Java, Go and Python. They find 750 more places in the same 30 projects. 45 of those, picked at random, were read: 44 were real, and the rule behind the other one was fixed.
 
+Key files that only say `PRIVATE KEY` or `PUBLIC KEY` are opened to see which algorithm they're for. There are 89 in those projects. OpenSSL gave the same answer for all 79 it could read. The rest are six ML-DSA keys, which that version of OpenSSL doesn't know, and four locked with a password.
+
 There's no such check for Java, JavaScript or the size list. Those have unit tests only.
 
 **A real example.** Auth.js stores login tokens in MySQL through its Drizzle adapter (version 1.11.3). The `id_token` column holds [2,048 characters](https://github.com/nextauthjs/next-auth/blob/a1a16a5a7780488c7449feece410033f445d0b31/packages/adapter-drizzle/src/lib/mysql.ts#L62). An ML-DSA-65 signature alone takes 4,412. Nothing is wrong today. It stops fitting when a login provider starts signing with ML-DSA.
@@ -88,6 +90,7 @@ There's no such check for Java, JavaScript or the size list. Those have unit tes
 ## What it can't do
 
 - It reads text. It doesn't run your code, so it can't tell whether a line is ever used.
+- It skips files over 2 MB, and lists the ones it skipped.
 - It can't see encryption inside libraries, or an algorithm name that arrives from a database or a user.
 - A column called `signature` might hold something else. Each size finding needs a person to look at it.
 - It finds and orders the work. It doesn't change your code.

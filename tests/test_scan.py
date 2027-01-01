@@ -173,3 +173,84 @@ def test_one_ssh_setting_is_one_finding(tmp_path):
 
 def test_backticks_in_api_docs_are_text_not_settings(tmp_path):
     assert found(put(tmp_path, "openapi.yaml", "description: Supports `RS256`, `ES256` and `HS512`")) == []
+
+
+@pytest.mark.parametrize("name, code, algorithm, job", [
+    ("A.java", 'Signature s = Signature.getInstance(\n    "SHA256withRSA");', "SHA256withRSA", "signature"),
+    ("A.java", 'KeyPairGenerator.getInstance(\n    "RSA", "BC");', "RSA", "keys"),
+    ("A.java", 'KeyPairGenerator.getInstance("Ed448");', "Ed448", "keys"),
+    ("A.java", 'Cipher.getInstance("RSA/ECB/OAEPPadding");', "RSA", "secrecy"),
+    ("a.js", "crypto.createSign('sha256')", "RSA or ECDSA with sha256", "signature"),
+    ("a.js", "crypto.createVerify('sha256WithRSAEncryption')", "RSA or ECDSA with sha256", "signature"),
+    ("a.js", 'generateKey({"name": "ECDH"})', "ECDH", "secrecy"),
+])
+def test_finds_other_ways_to_write_the_same_call(tmp_path, name, code, algorithm, job):
+    r = put(tmp_path, name, code); assert found(r) == [(algorithm, job)] and r["uses"][0].line == 1
+
+
+@pytest.mark.parametrize("name, code", [
+    ("n.conf", 'ssl_ciphers "HIGH:!DHE:!ECDHE";'),
+    ("a.xml", '<!-- used to be "RS256"\n or "ES256" -->\n<x a="HS256"/>'),
+])
+def test_leaves_switched_off_settings_alone(tmp_path, name, code):
+    assert found(put(tmp_path, name, code)) == []
+
+
+def test_a_file_path_is_not_proof_of_being_quantum_safe(tmp_path):
+    assert found(put(tmp_path, "A.java", 'load("/truststores-ml-dsa/roots.pem");')) == []
+
+
+def test_finds_a_cipher_list_that_is_switched_on(tmp_path):
+    assert found(put(tmp_path, "n.conf", "ssl_ciphers 'ECDHE+AESGCM:HIGH:!aNULL:!DHE';")) == [("ECDHE", "secrecy")]
+
+
+def sizes_found(r): return [(b.what, b.has, b.needs) for b in r["breaks"]]
+
+
+@pytest.mark.parametrize("code, want", [
+    ("CREATE TABLE t (id INT PRIMARY KEY, signature VARCHAR(64), old_signature VARCHAR(128));", [("signature column too small", 64, 4412), ("signature column too small", 128, 4412)]),
+    ("signature VARCHAR(64) NOT NULL UNIQUE,", []),
+    ("signature VARBINARY(3500),", []),                                     # raw bytes: 3,309 are enough
+    ("signature VARBINARY(64),", [("signature column too small", 64, 3309)]),
+    ("public_key BINARY(65),", [("public key column too small", 65, 1952)]),
+])
+def test_sql_columns(tmp_path, code, want): assert sizes_found(put(tmp_path, "a.sql", code)) == want
+
+
+def test_a_raw_python_column_needs_the_raw_size(tmp_path):
+    assert sizes_found(put(tmp_path, "a.py", "signature = Column(LargeBinary(64))")) == [("signature column too small", 64, 3309)]
+
+
+@pytest.mark.parametrize("name, code", [("a.yml", "max-http-request-header-size: 1MB"), ("n.conf", "large_client_header_buffers 4 1m;")])
+def test_a_limit_in_megabytes_is_big_enough(tmp_path, name, code): assert put(tmp_path, name, code)["breaks"] == []
+
+
+def test_a_go_signature_made_with_a_fixed_size(tmp_path):
+    assert sizes_found(put(tmp_path, "a.go", "sig := make([]byte, 64)")) == [("signature buffer too small", 64, 3309)]
+
+
+def pem(kind, oid):        # the start of a PKCS#8 key: a header, then the number that names the algorithm
+    import base64
+    return f"-----BEGIN {kind}-----\n{base64.b64encode(bytes.fromhex('302e020100300506') + bytes([len(oid) // 2]) + bytes.fromhex(oid) + bytes(34)).decode()}\n-----END {kind}-----\n"
+
+
+@pytest.mark.parametrize("kind, oid, want", [
+    ("PRIVATE KEY", "2a864886f70d010101", [("RSA", "keys")]), ("PRIVATE KEY", "2a8648ce3d0201", [("elliptic curve", "keys")]), ("PUBLIC KEY", "2b6570", [("Ed25519", "signature")]),
+    ("PRIVATE KEY", "2b656e", [("X25519", "secrecy")]), ("PRIVATE KEY", "608648016503040312", [("ML-DSA-65", "done")]),
+])
+def test_reads_which_algorithm_a_key_file_is_for(tmp_path, kind, oid, want): assert found(put(tmp_path, "k.pem", pem(kind, oid))) == want
+
+
+def test_a_locked_or_unknown_key_is_still_reported(tmp_path):
+    assert found(put(tmp_path, "k.pem", "-----BEGIN ENCRYPTED PRIVATE KEY-----\nAAAA\n-----END ENCRYPTED PRIVATE KEY-----\n")) == [("private key, type not readable", "keys")]
+
+
+def test_says_when_a_file_could_not_be_read(tmp_path, monkeypatch):
+    (tmp_path / "big.js").write_text("x" * 2_000_001); (tmp_path / "a.py").write_text("ec.ECDH()"); (tmp_path / "b.py").write_text("")
+    real = Path.read_text
+    def read(self, *a, **k):
+        if self.name == "b.py": raise PermissionError(self)
+        return real(self, *a, **k)
+    monkeypatch.setattr(Path, "read_text", read)
+    r = scan(tmp_path); assert found(r) == [("ECDH", "secrecy")] and r["files"] == 1 and r["unread"] == ["b.py", "big.js"]
+    assert "2 files weren't read" in report.text(r) and "big.js" in report.text(r)

@@ -10,7 +10,8 @@ def base64(n: int) -> int:
     return -(-n // 3) * 4
 
 
-def need(what: str) -> int:
-    """Smallest text column that holds the new value in base64. Assumes ML-DSA-65, NIST's middle security level."""
+def need(what: str, raw: bool = False) -> int:
+    """Smallest column that holds the new value: in base64 for text, as it is for bytes. Assumes ML-DSA-65, NIST's middle security level."""
+    if raw and what in ML_DSA_65: return ML_DSA_65[what]
     return {"signature": base64(ML_DSA_65["signature"]), "public key": base64(ML_DSA_65["public key"]),
             "token": base64(ML_DSA_65["signature"]) + 300}[what]       # 300 characters for a small header and payload
