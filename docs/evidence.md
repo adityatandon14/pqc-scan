@@ -1,0 +1,24 @@
+# How it was measured
+
+It was checked against a second method that works differently: follow each file's imports from the standard crypto libraries and list every public-key call. The table shows how many of those pqc-scan also found.
+
+| | Projects used while writing the rules | Projects kept aside until the end |
+|---|---|---|
+| Python | 111 of 117 | 26 of 26 |
+| Go | 124 of 124 | 161 of 162 |
+
+`python measure/run.py` repeats this on the same commits of the same 30 open-source projects.
+
+For false alarms, 100 random findings from the projects kept aside were read one by one, and all 100 pointed at a real use or setting of the algorithm. The first version did worse: about 20 in 100 were only mentions in help text, so sentences are now skipped.
+
+## Every rule added since then, and how each was checked
+
+Every rule added since then was checked the same way, on all of its new findings or a random sample. Four of those findings weren't real: a mention in API docs, a name in an error message, a cipher on a list to exclude, and a line that only handles ML-DSA keys.
+
+Key files that only say `PRIVATE KEY` or `PUBLIC KEY` are opened to see which algorithm they're for. There are 89 in those projects. OpenSSL gave the same answer for all 79 it could read. The rest are six ML-DSA keys, which that version doesn't know, and four locked with a password.
+
+**What hasn't been measured:** how much it misses in Java, JavaScript, C# and Rust. None of the 30 projects uses libsodium, age or WireGuard in a way these rules look for, so only the unit tests back those.
+
+**The size list is less exact.** In the same 30 projects it has 11 findings outside test folders. All 11 were read. Six are right: two length checks on Ed25519 signatures, three columns for login tokens and one for a public key. Five are wrong, all in one project (Ory Hydra): its `signature` column holds a secret-key code (an HMAC), which quantum computers don't break. Eight more like those are now skipped, because the table uses the column as its key. So look at each one before you change anything.
+
+**A real example.** Auth.js stores login tokens in MySQL through its Drizzle adapter (version 1.11.3). The `id_token` column holds [2,048 characters](https://github.com/nextauthjs/next-auth/blob/a1a16a5a7780488c7449feece410033f445d0b31/packages/adapter-drizzle/src/lib/mysql.ts#L62). An ML-DSA-65 signature alone takes 4,412. Nothing is wrong today. It stops fitting when a login provider starts signing with ML-DSA.
