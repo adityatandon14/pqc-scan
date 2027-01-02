@@ -2,9 +2,13 @@
 
 [![tests](https://github.com/adityatandon14/pqc-scan/actions/workflows/test.yml/badge.svg)](https://github.com/adityatandon14/pqc-scan/actions/workflows/test.yml)
 
-**Find the encryption that quantum computers will break, and the code that stops working when you replace it.**
+**Someone can record your encrypted traffic today and read it once quantum computers can break it. Do you know which lines of your code let them?**
 
-**The problem.** Quantum computers will break the encryption most software uses today. NIST has set the dates: RSA, ECDSA, EdDSA and Diffie-Hellman are deprecated after 2030 and not allowed after 2035 ([NIST IR 8547](https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8547.pdf)). Swapping them isn't a find-and-replace, because the new values are much bigger. An ECDSA signature is 64 bytes, and its replacement is 3,309. Columns, length checks, cookies and header limits that fit the old size won't fit the new one.
+Large quantum computers will break the encryption most software uses. Nobody has built one big enough yet, but recorded data can wait. NIST has set the dates: RSA, ECDSA, EdDSA and Diffie-Hellman are deprecated after 2030 and not allowed after 2035 ([NIST IR 8547](https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8547.pdf)).
+
+**The part that catches people out: the fix breaks things too.** A signature goes from 64 bytes to 3,309. Your database column, your cookie and your header limit were all built for the small one. Auth.js, a popular login library, keeps its login tokens in a MySQL column of 2,048 characters. One new signature needs 4,412.
+
+**Run it on your own code. It's one command and nothing to install.**
 
 **What this does.** It reads a codebase and gives you two lists:
 
@@ -22,7 +26,7 @@ git clone https://github.com/adityatandon14/pqc-scan && cd pqc-scan
 python -m pqc_scan example/shop
 ```
 
-No dependencies. Python 3.10 or newer. This is the output:
+Then swap `example/shop` for your own folder. No dependencies. Python 3.10 or newer. This is the output for the example:
 
 ```
 4 files read. 5 uses of encryption that quantum computers break. 5 places that won't fit the replacement.
@@ -99,6 +103,12 @@ Key files that only say `PRIVATE KEY` or `PUBLIC KEY` are opened to see which al
 **A real example.** Auth.js stores login tokens in MySQL through its Drizzle adapter (version 1.11.3). The `id_token` column holds [2,048 characters](https://github.com/nextauthjs/next-auth/blob/a1a16a5a7780488c7449feece410033f445d0b31/packages/adapter-drizzle/src/lib/mysql.ts#L62). An ML-DSA-65 signature alone takes 4,412. Nothing is wrong today. It stops fitting when a login provider starts signing with ML-DSA.
 
 </details>
+
+## Open problems
+
+1. **Is that column really a signature?** Five of its 11 size warnings were wrong, all because a column called `signature` held a secret-key code. Can you tell the two apart from the code alone?
+2. **What does it miss in Java, JavaScript, C# and Rust?** I've only measured Python and Go. Build the second method for one of them and you'll know before I do.
+3. **Find the next Auth.js.** Run it on a library many people use. If something won't fit, tell them, then [tell me](https://github.com/adityatandon14/pqc-scan/issues).
 
 ## What it can't do
 
