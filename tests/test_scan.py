@@ -983,3 +983,31 @@ def test_more_places_that_expect_the_old_size(tmp_path, name, code, has): assert
     ("a.py", "design = f.read(64)"), ("a.py", "signature = f.read()"), ("a.py", "signature = f.read(6400)"), ("a.py", "sig = hmac_file.read(64)"), ("a.rs", "type Signal = [u8; 64];"), ("a.sql", "CHECK (octet_length(sig) BETWEEN 64 AND 5000)"),
 ])
 def test_reads_and_ranges_that_fit_are_left_alone(tmp_path, name, code): assert put(tmp_path, name, code)["breaks"] == []
+
+
+@pytest.mark.parametrize("name, code, algorithm, job", [
+    ("a.ts", "import { privateKeyToAccount } from 'viem/accounts';\nconst a = privateKeyToAccount(k);", "secp256k1", "signature"), ("a.ts", "import { generatePrivateKey } from \"viem/accounts\";\nconst k = generatePrivateKey();", "secp256k1", "signature"),
+    ("a.py", "from eth_keys import keys\npk = keys.PrivateKey(b)", "secp256k1", "signature"), ("a.py", "import gnupg\nd = g.gen_key_input(key_type='RSA', key_length=2048)", "RSA", "keys"), ("a.py", "import pgpy\nk = pgpy.PGPKey.new(alg, 4096)", "OpenPGP", "keys"),
+    ("a.go", 'import "github.com/golang-jwt/jwt/v5"\nk, err := jwt.ParseRSAPrivateKeyFromPEM(b)', "RSA", "keys"), ("a.go", 'import "github.com/golang-jwt/jwt/v5"\nk, err := jwt.ParseECPublicKeyFromPEM(b)', "elliptic curve", "keys"),
+    ("a.go", 'import "golang.org/x/crypto/ssh"\ns, err := ssh.ParsePrivateKey(b)', "SSH key", "keys"),
+    ("a.rs", "use rcgen::generate_simple_self_signed;\nlet c = generate_simple_self_signed(names);", "elliptic curve", "keys"), ("a.rs", "use crypto_box::SecretKey;\nlet k = SecretKey::generate(&mut OsRng);", "X25519", "secrecy"),
+    ("a.rs", 'let b = Builder::new("Noise_XX_25519_ChaChaPoly_BLAKE2s".parse()?);', "X25519", "secrecy"), ("a.py", "n = NoiseConnection.from_name(b'Noise_NN_448_AESGCM_SHA512')", "X448", "secrecy"),
+    ("A.java", "import org.jose4j.jwk.*;\nvar k = RsaJwkGenerator.generateJwk(2048);", "RSA", "keys"), ("A.java", "import org.jose4j.jws.*;\njws.setAlgorithmHeaderValue(AlgorithmIdentifiers.RSA_USING_SHA256);", "RSA", "signature"),
+    ("A.java", "import org.jose4j.jws.*;\njws.setAlgorithmHeaderValue(AlgorithmIdentifiers.ECDSA_USING_P256_CURVE_AND_SHA256);", "ECDSA", "signature"),
+    ("A.java", "import com.nimbusds.jose.jwk.RSAKey;\nvar k = new RSAKey.Builder(pub).privateKey(priv).build();", "RSA", "keys"),
+])
+def test_wallets_noise_and_more_token_libraries(tmp_path, name, code, algorithm, job): assert found(put(tmp_path, name, code)) == [(algorithm, job)]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.ts", "import { privateKeyToAccount } from './mine';\nprivateKeyToAccount(k);"), ("a.ts", "import { privateKeyToAccount } from 'viem/accounts';"), ("a.py", "import gnupg\nd = g.gen_key_input(name_real='RSA fan')"),
+    ("a.py", "keys.PrivateKey(b)"), ("a.go", 'import "example.com/ssh"\ns := ssh.ParsePrivateKey(b)'), ("a.rs", "let k = SecretKey::generate(&mut OsRng);"), ("a.rs", "let c = generate_simple_self_signed(names);"), ("a.rs", "// rcgen\nuse rcgen::x;\npub fn generate_simple_self_signed(names: T) {}"),
+    ("a.py", "x = 'Noise_level_25519_high'"), ("A.java", "var k = new RSAKey.Builder(pub).build();"), ("A.java", "var k = AlgorithmIdentifiers.HMAC_SHA256; // org.jose4j"),
+])
+def test_the_same_words_without_the_library_are_left_alone(tmp_path, name, code): assert found(put(tmp_path, name, code)) == []
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.ts", "if (methodSignature.length > 64) {}"), ("a.py", "if len(function_signature) > 128: cut()"), ("A.java", "if (methodSignature.length() > 256) {}"), ("a.go", "if len(eventSignature) == 64 {}"),
+])
+def test_the_signature_of_a_function_is_not_a_digital_signature(tmp_path, name, code): assert put(tmp_path, name, code)["breaks"] == []

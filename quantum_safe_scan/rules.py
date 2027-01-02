@@ -252,6 +252,13 @@ RULES = [
     r("go", r"(?<![\w.])crypto\.(?:GenerateKey|HexToECDSA|ToECDSA|LoadECDSA|Sign|SigToPub|Ecrecover|VerifySignature)\(", "secp256k1", SIGNATURE, needs="go-ethereum/crypto\""), r("go", r"(?<![\w.])sign\.(?:GenerateKey|Sign|Open)\(", "Ed25519", SIGNATURE, needs="x/crypto/nacl/sign\""),
     r("rust", r"\bSecp256k1::(?:new|signing_only|verification_only|gen_new)\(", "secp256k1", SIGNATURE), r("js", r"(?<![\w.])Keypair\.(?:generate|fromSecretKey|fromSeed)\(", "Ed25519", SIGNATURE, needs="@solana/web3.js"),
     r("js", r"\b(ed25519|ed448|x25519|x448|secp256k1|schnorr|p256|p384|p521)\.keygen(?:Async)?\(", "$1", KEYS, needs="@noble/"),
+    # Ethereum wallets in TypeScript and Python, Noise handshakes, and key readers and builders of common token, SSH and PGP libraries
+    r("js", _CALLED + r"(?:privateKeyToAccount|mnemonicToAccount|hdKeyToAccount|generatePrivateKey)\(", "secp256k1", SIGNATURE, needs=re.compile(r"['\"]viem/accounts['\"]")), r("python", r"\bkeys\.P(?:rivate|ublic)Key(?:\.from_\w+)?\(", "secp256k1", SIGNATURE, needs="eth_keys"),
+    r("python js go rust java csharp", r"\bNoise_[A-Z][A-Z0-9]{0,3}(?:psk\d(?:\+psk\d)*)?_(25519|448)_", "X$1", SECRECY, needs="Noise_"),
+    r("go", r"\bjwt\.Parse(RSA|EC|Ed)P(?:rivate|ublic)KeyFromPEM(?:WithPassword)?\(", "$1", KEYS), r("go", r"(?<![\w.])ssh\.Parse(?:Raw)?PrivateKey(?:WithPassphrase)?\(", "SSH key", KEYS, needs="x/crypto/ssh\""),
+    r("rust", r"(?<!fn )\bgenerate_simple_self_signed\(", "elliptic curve", KEYS, needs="rcgen"), r("rust", r"\bSecretKey::generate\(", "X25519", SECRECY, needs="crypto_box"),
+    r("python", r"\.gen_key_input\(.*\bkey_type\s*=\s*['\"](RSA|DSA|ECDSA|EDDSA)['\"]", "$1", KEYS, needs="gnupg"), r("python", r"\bPGPKey\.new\(", "OpenPGP", KEYS, needs="pgpy"),
+    r("java", r"\b(Rsa|Ec)JwkGenerator\.generateJwk\(", "$1", KEYS, needs="jose4j"), r("java", r"\bAlgorithmIdentifiers\.(RSA|ECDSA)_(?:PSS_)?USING_\w+", "$1", SIGNATURE, needs="jose4j"), r("java", r"\bnew\s+(RSA|EC)Key\.Builder\(", "$1", KEYS, needs="nimbusds"),
     # Already quantum-safe
     r("python java js go csharp rust config shell", r"\b(ML-KEM-?\d*|MLKEM\d+|X25519MLKEM768|mlkem768x25519\S*|sntrup761x25519\S*)\b", "$1", DONE, re.I),
     r("python", r"\b(MLKEM\d+|MLDSA\d+)P(?:rivate|ublic)Key\.(?:generate|from_\w+)\(", "$1", DONE),
@@ -265,7 +272,7 @@ RENAMED = {"python": (re.compile(r"(?m)^[ \t]*from\s+(?:cryptography\.hazmat\.pr
 # Go puts the new name first: gorsa "crypto/rsa". The name to use in the rules is the package's own.
 GO_RENAMED = re.compile(r"(?m)^[ \t]*(?:import[ \t]+)?([A-Za-z]\w*)[ \t]+\"(?:crypto/(?P<std>rsa|ecdsa|ed25519|ecdh|tls|x509)|golang\.org/x/crypto/(?:nacl/)?(?P<x>ed25519|curve25519|box|sign|openpgp)|github\.com/(?:golang-jwt|dgrijalva)/(?P<jwt>jwt)(?:/v\d+)?|github\.com/ethereum/go-ethereum/(?P<eth>crypto))\"")
 
-SPELLING = {"rsa": "RSA", "Rsa": "RSA", "Rsassa": "RSA", "ecdsa": "ECDSA", "Ecdsa": "ECDSA", "dsa": "DSA", "ed25519": "Ed25519", "ED25519": "Ed25519", "ec": "elliptic curve", "p": "elliptic curve", "ed": "Ed25519", "EC": "elliptic curve", "Ecc": "elliptic curve"}      # one name for each, so the report counts them together
+SPELLING = {"rsa": "RSA", "Rsa": "RSA", "Rsassa": "RSA", "ecdsa": "ECDSA", "Ecdsa": "ECDSA", "dsa": "DSA", "ed25519": "Ed25519", "ED25519": "Ed25519", "ec": "elliptic curve", "p": "elliptic curve", "ed": "Ed25519", "EC": "elliptic curve", "Ecc": "elliptic curve", "Ec": "elliptic curve", "Ed": "Ed25519"}      # one name for each, so the report counts them together
 NAMES = {"signature": r"(?:\w*_)?(?:signature|sig)(?:_\w+)?|\w*[sS]ignature", "public key": r"(?:\w*_)?(?:public_?key|pub_?key)(?:_\w+)?|\w*[pP]ublicKey", "token": r"(?:\w*_)?(?:jwt|access_token|id_token|auth_token)|\w*(?:Jwt|AccessToken|IdToken|AuthToken)"}
 # Names that say the value is an HMAC or a hash. Quantum computers don't break those, so their columns can stay.
 NOT_PUBLIC_KEY = re.compile(r"hmac|webhook|(?:method|function|type|call)_?signature|designature|e?mail_?signature|hash|digest|checksum|(?:token|code|cookie|session|url|request|challenge)_?signature", re.I)
@@ -327,7 +334,7 @@ ATTRIBUTE = re.compile(r"\[(?:[\w., ()\"=]*,\s*)?(?:MaxLength|StringLength|Lengt
 FLUENT = re.compile(r"\.Property(?:<(?P<type>[^>]+)>)?\(\s*(?:\w+\s*=>\s*\w+\.|\")(?P<name>\w+)\"?\s*\)(?:(?!\.Property\b)[^;]){0,300}?\.(?:HasMaxLength\(\s*|HasColumnType\(\s*\"(?:n?varchar|varbinary|n?char|binary)\()(?P<size>\d+)")
 ANNOTATED_SIZE = re.compile(r"\b(?:length|max)\s*[:=]\s*['\"]?(\d+)|(?:char|binary)\((\d+)\)", re.I)
 # Words with "sig" in them that aren't signatures: assignments, insights, signals, signers, signup
-NOT_SIG = re.compile(r"assign|design|insig|resign|signal|sigma|signer|sign_?(?:up|in|out|on)|signific|consign|sigint|sigterm", re.I)
+NOT_SIG = re.compile(r"assign|design|insig|resign|signal|sigma|signer|sign_?(?:up|in|out|on)|signific|consign|sigint|sigterm|(?:method|function|event)_?sig", re.I)
 LENGTH_CHECKS = {
     "python": r"\blen\(\s*(?:[\w.]+\(\s*)?(?:\w+\.)*\w*(?:sig|signature)\w*(?:\s*(?:,[^()]*)?\))?\s*\)\s*(?:==|!=|<=|>|(?:not\s+)?in\s*[(\[{])\s*(64|65|70|71|72|96|128|132|256|384|512)\b",
     "js": r"\b(?:\w*(?:sig|signature)\w*|from\([^()]*(?:sig|signature)[^()]*\))\.(?:length|byteLength)\s*(?:===?|!==?|<=|>)\s*(64|65|70|71|72|96|128|132|256|384|512)\b",
