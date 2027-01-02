@@ -88,21 +88,11 @@ For false alarms, 100 random findings from the projects kept aside were read one
 <details>
 <summary><b>Every rule added since then, and how each was checked</b></summary>
 
-In January 2027, rules were added for common token, TLS and SSH libraries in Java, Go and Python. They find 750 more places in the same 30 projects. 45 of those, picked at random, were read: 44 were real, and the rule behind the other one was fixed. Later rules for cipher lists, more settings files and columns written over several lines added 35. All 35 were read, and all were real. Reading JSON files added 313 more, almost all in test data. 45 of those, picked at random, were read, and all were real. Rules for encrypted tokens (JWE), cipher lists written in code and more libraries added 790, of which 196 are outside test folders. 88 were read: 60 uses picked at random, both new size findings, and all 26 that use RSA key exchange. Two weren't real. One named the algorithm in a test's error message. The other was in a list of ciphers to exclude, so lists like that are now skipped. So are curve lists that already include ML-KEM, which removed 11 older false alarms. Rules for shell scripts, AWS and Google Cloud key services, and Java signature names kept in constants added 120, of which 58 are outside test folders. All 120 were read, and each one names the algorithm that code or test uses. Two of them are made-up replies inside one test. Private keys pasted into code, certificate requests, public key files and file types that used to be skipped added 272, of which 23 are outside test folders. Those 23 and 45 of the others, picked at random, were read, and all were real. Rules for public keys loaded from bytes, more Node and browser calls, and nginx's `ssl_dhparam` added 11. All 11 were read, and all were real.
+Every rule added since then was checked the same way, on all of its new findings or a random sample. Four of those findings weren't real: a mention in API docs, a name in an error message, a cipher on a list to exclude, and a line that only handles ML-DSA keys.
 
-Key files that only say `PRIVATE KEY` or `PUBLIC KEY` are opened to see which algorithm they're for. There are 89 in those projects. OpenSSL gave the same answer for all 79 it could read. The rest are six ML-DSA keys, which that version of OpenSSL doesn't know, and four locked with a password.
+Key files that only say `PRIVATE KEY` or `PUBLIC KEY` are opened to see which algorithm they're for. There are 89 in those projects. OpenSSL gave the same answer for all 79 it could read. The rest are six ML-DSA keys, which that version doesn't know, and four locked with a password.
 
-C# was added in January 2027. One of the 30 projects is written in it. pqc-scan finds 36 uses there, all 36 were read, and all were real. Rust was added the same month. It finds 37 places in those projects, all in one of them, and all 37 were read and are real. In five well-known Rust packages (jsonwebtoken, rcgen, rsa, josekit and russh), 88 findings were read. All were real, and one had the wrong name, which is fixed.
-
-The same kind of look at the Java projects among the 30 turned up key generators, certificate signers and names written with other capitals, such as `SHA256WithECDSA`. Rules for those added 81 there, of which 29 are outside test folders. All 81 were read, and 80 were real. The other one only handles ML-DSA keys, which are already safe.
-
-XML signatures and XML encryption, which SAML logins and many e-invoices use, were missed entirely until January 2027. They name the algorithm with a web address such as `xmldsig-more#rsa-sha256`. Rules for those, and for Python keys built from their numbers, added 365 in the 30 projects, of which 172 are outside test folders. Those 172 and 45 of the others, picked at random, were read, and all were real. Many are lists of the algorithms a login page lets you choose.
-
-Tools for encrypted email, files and VPNs were missed until January 2027: OpenPGP (`gpg` commands and the JavaScript, Go and Python libraries), libsodium, age and WireGuard. Rules for those, and for more Go and SSH key calls, added 65 in the 30 projects, of which 22 are outside test folders. All 65 were read, and all were real. None of those projects uses libsodium, age or WireGuard in a way these rules look for, so only the unit tests back that part.
-
-There's no such check of what it misses in Java, JavaScript, C# or Rust. For JavaScript, calls it missed in 42 npm packages were looked for by eye in January 2027. It missed Node calls that take the algorithm from a variable, such as `crypto.createSign('RSA-SHA' + bits)`. Those are now found: 20 in the npm packages and one in the 30 projects, all read and all real.
-
-</details>
+**What hasn't been measured:** how much it misses in Java, JavaScript, C# and Rust. None of the 30 projects uses libsodium, age or WireGuard in a way these rules look for, so only the unit tests back those.
 
 **The size list is less exact.** In the same 30 projects it has 11 findings outside test folders. All 11 were read. Six are right: two length checks on Ed25519 signatures, three columns for login tokens and one for a public key. Five are wrong, all in one project (Ory Hydra): its `signature` column holds a secret-key code (an HMAC), which quantum computers don't break. Eight more like those are now skipped, because the table uses the column as its key. So look at each one before you change anything.
 
@@ -120,4 +110,4 @@ There's no such check of what it misses in Java, JavaScript, C# or Rust. For Jav
 
 [CBOMkit](https://github.com/cbomkit/cbomkit), started by IBM, parses Java, Python and Go properly instead of matching text. It's the better choice if you only need an inventory. pqc-scan is for planning the change: what to do first, and what will stop working.
 
-Built with Claude Code, which also did the 100-finding read. MIT licence.
+MIT licence.
