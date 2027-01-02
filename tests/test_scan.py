@@ -751,3 +751,26 @@ def test_signatures_cut_from_a_message_and_header_limits_in_code(tmp_path, name,
 
 @pytest.mark.parametrize("name, code", [("a.go", "srv := &http.Server{MaxHeaderBytes: 1 << 20}"), ("a.go", "MaxHeaderBytes: 16 * 1024,"), ("a.ts", "http.createServer({ maxHeaderSize: 16384 })"), ("a.ts", "const assigned = data.slice(0, 64)"), ("a.py", "design = data[:64]")])
 def test_roomy_limits_and_other_words_are_left_alone(tmp_path, name, code): assert put(tmp_path, name, code)["breaks"] == []
+
+
+@pytest.mark.parametrize("name, code, algorithm", [
+    ("a.py", "from ecdsa import SigningKey, NIST256p\nsk = SigningKey.generate(curve=NIST256p)", "ECDSA"), ("a.py", "from nacl.public import PrivateKey, Box\nbox = Box(sk, pk)", "X25519"), ("a.py", "from eth_account import Account\nAccount.sign_message(m, k)", "secp256k1"),
+    ("a.ts", "import { ethers } from 'ethers'\nconst w = new ethers.Wallet(k)", "secp256k1"), ("a.cts", "jwt.sign(p, k, { algorithm: 'RS256' })", "RS256 token"), ("build.gradle.kts", 'KeyPairGenerator.getInstance("RSA")', "RSA"), ("build.gradle", '// EC\nKeyPairGenerator.getInstance("RSA")', "RSA"),
+    ("postgresql.conf", "ssl_ecdh_curve = 'prime256v1'", "prime256v1"), ("values.yaml", "tls:\n  ecdhCurve: secp384r1", "secp384r1"), ("openssl.cnf", "[req]\ndefault_bits = 2048", "RSA"),
+    ("a.sh", "gcloud kms keys create k --default-algorithm=rsa-sign-pkcs1-2048-sha256", "RSA"), ("a.sh", "gcloud kms keys create k --default-algorithm ec-sign-p256-sha256", "ECDSA"), ("a.sh", "gcloud kms keys create k --default-algorithm rsa-decrypt-oaep-2048-sha256", "RSA")])
+def test_more_libraries_settings_and_file_types(tmp_path, name, code, algorithm):
+    (tmp_path / name).write_text(code); assert [u.algorithm for u in scan(tmp_path)["uses"]] == [algorithm]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.ts", "const w = new Wallet(userId)"), ("a.py", "from layout import Box\nbox = Box(1, 2)"), ("postgresql.conf", "#ssl_ecdh_curve = 'prime256v1'"), ("postgresql.conf", "ssl_groups = 'X25519MLKEM768:X25519'"), ("values.yaml", "ecdhCurve: auto"),
+    ("a.sh", "gcloud kms keys create k --default-algorithm google-symmetric-encryption"), ("a.py", "from app import Account\nAccount.create(name)")])
+def test_names_close_to_those_are_left_alone(tmp_path, name, code):
+    (tmp_path / name).write_text(code); assert not [u for u in scan(tmp_path)["uses"] if u.job != "done"]
+
+
+@pytest.mark.parametrize("name, code, found", [
+    ("a.py", "pk, n = data[:32], 1; sig = data[32:96]", 1), ("a.py", "sig = data[-64:]", 1), ("a.py", "signature = data[i:i+64]", 1), ("a.go", "sig := buf[off : off+64]", 1), ("a.go", "sig := buf[32:96]", 1), ("a.ts", "const sig = buf.slice(32, 96)", 1), ("a.ts", "const sig = buf.subarray(-64)", 1),
+    ("a.py", "sig = data[32:]", 0), ("a.py", "sig = data[1:33]", 0), ("a.ts", "const sig = buf.slice(4)", 0), ("a.py", "design = data[-64:]", 0), ("a.py", "sig = data[start:96]", 0)])
+def test_a_signature_cut_from_the_middle_or_the_end(tmp_path, name, code, found):
+    (tmp_path / name).write_text(code); assert [b.has for b in scan(tmp_path)["breaks"]] == [64] * found

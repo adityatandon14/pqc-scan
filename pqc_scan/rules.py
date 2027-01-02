@@ -10,13 +10,13 @@ import re
 from dataclasses import dataclass
 
 SECRECY, SIGNATURE, KEYS, DONE = "secrecy", "signature", "keys", "done"
-CODE = {".py": "python", ".ipynb": "python", ".java": "java", ".kt": "java", ".scala": "java", ".js": "js", ".mjs": "js", ".cjs": "js", ".jsx": "js", ".ts": "js", ".mts": "js", ".tsx": "js", ".go": "go", ".cs": "csharp", ".razor": "csharp", ".cshtml": "csharp", ".rs": "rust"}
+CODE = {".py": "python", ".ipynb": "python", ".java": "java", ".kt": "java", ".kts": "java", ".gradle": "java", ".groovy": "java", ".scala": "java", ".js": "js", ".mjs": "js", ".cjs": "js", ".jsx": "js", ".ts": "js", ".mts": "js", ".cts": "js", ".tsx": "js", ".go": "go", ".cs": "csharp", ".razor": "csharp", ".cshtml": "csharp", ".rs": "rust"}
 CONFIG = {".conf": "config", ".cnf": "config", ".yml": "config", ".yaml": "config", ".tf": "config", ".properties": "config", ".toml": "config", ".ini": "config", ".xml": "config",
           ".cfg": "config", ".nginx": "config", ".vhost": "config", ".hcl": "config", ".tfvars": "config", ".tpl": "config"}
 OTHER = {".sql": "sql", ".prisma": "prisma", ".json": "json", ".jsonc": "json", ".json5": "json", ".mk": "shell", ".p8": "pem", ".csr": "pem", ".pub": "pem", ".pem": "pem", ".crt": "pem", ".key": "pem", ".cer": "pem", ".sh": "shell", ".bash": "shell", ".zsh": "shell", ".dockerfile": "shell"}
 # Code it can't read yet. The report says so, because "0 uses" would look like good news.
 UNSUPPORTED = {".rb": "Ruby", ".php": "PHP", ".swift": "Swift", ".m": "Objective-C", ".c": "C or C++", ".cc": "C or C++", ".cpp": "C or C++", ".cxx": "C or C++", ".h": "C or C++", ".hpp": "C or C++",
-               ".ex": "Elixir", ".exs": "Elixir", ".erl": "Erlang", ".dart": "Dart", ".vue": "Vue", ".svelte": "Svelte", ".ps1": "PowerShell", ".vb": "Visual Basic", ".pl": "Perl", ".groovy": "Groovy"}
+               ".ex": "Elixir", ".exs": "Elixir", ".erl": "Erlang", ".dart": "Dart", ".vue": "Vue", ".svelte": "Svelte", ".ps1": "PowerShell", ".vb": "Visual Basic", ".pl": "Perl"}
 LANGUAGE = {**CODE, **CONFIG, **OTHER}
 
 
@@ -209,6 +209,14 @@ RULES = [
     r("python", r"\bcoincurve\.P(?:rivate|ublic)Key(?:\.from_\w+)?\(", "secp256k1", SIGNATURE), r("python", r"\basyncssh\.generate_private_key\(\s*['\"](?:sk-)?(?:ssh-)?(rsa|ed25519|ecdsa)\b", "$1", KEYS),
     r("shell config", r"\bcertbot\b.*\s--key-type[\s=]+(rsa|ecdsa)\b", "$1", KEYS), r("shell config", r"\bcosign\s+generate-key-pair\b(?!.*--kms)", "ECDSA", SIGNATURE), r("config", r"^\s*HostKey\s+\S*_(rsa|dsa|ecdsa|ed25519)_key\b", "$1", KEYS),
     r("config json python js", r"\b(ELBSecurityPolicy-(?![\w-]*PQ)[\w-]+)", "$1", SECRECY),
+    # The ecdsa package for Python, NaCl's Box, and Ethereum wallets
+    r("python", r"\b(?:ecdsa\.)?(?:SigningKey|VerifyingKey)\.(?:generate|from_\w+)\(", "ECDSA", SIGNATURE, needs=re.compile(r"(?m)^\s*(?:from|import) ecdsa\b")),
+    r("python", r"(?<![\w.])(?<!class )(?:nacl\.public\.)?Box\(", "X25519", SECRECY, needs="nacl.public"), r("python", r"\b(?:Account|w3\.eth\.account)\.(?:sign_\w+|create|from_key)\(", "secp256k1", SIGNATURE, needs=re.compile(r"\b(?:eth_account|web3)\b")),
+    r("js", r"\bnew (?:ethers\.)?Wallet\(|\b(?:ethers\.)?Wallet\.(?:createRandom|from\w+)\(", "secp256k1", SIGNATURE, needs=re.compile(r"['\"]ethers['\"]|\bethers\.")),
+    # Settings: PostgreSQL's curve, curves in YAML, OpenSSL's request file, and Google Cloud's command line
+    r("config", r"^\s*(?:ssl_ecdh_curve|ssl_groups)\s*=\s*['\"]?([\w:-]+)", "$1", SECRECY), r("config", r"^\s*ecdh_?curves?:\s*['\"]?(?!auto\b)([\w:,-]+)", "$1", SECRECY, re.I), r("config", r"^\s*default_bits\s*=\s*\d{4}", "RSA", KEYS),
+    r("shell config", r"--default-algorithm[\s=]+['\"]?rsa-sign-", "RSA", SIGNATURE, needs="--default-algorithm"), r("shell config", r"--default-algorithm[\s=]+['\"]?ec-sign-ed25519\b", "Ed25519", SIGNATURE, needs="--default-algorithm"),
+    r("shell config", r"--default-algorithm[\s=]+['\"]?ec-sign-(?!ed25519)", "ECDSA", SIGNATURE, needs="--default-algorithm"), r("shell config", r"--default-algorithm[\s=]+['\"]?rsa-decrypt-", "RSA", SECRECY, needs="--default-algorithm"),
     # Already quantum-safe
     r("python java js go csharp rust config shell", r"\b(ML-KEM-?\d*|MLKEM\d+|X25519MLKEM768|mlkem768x25519\S*|sntrup761x25519\S*)\b", "$1", DONE, re.I),
     r("python java js go csharp rust config shell", r"\b(ML-DSA-?\d*|MLDSA\d+|SLH-DSA[-\w]*)\b", "$1", DONE, re.I),
@@ -289,6 +297,14 @@ HALVES = {"rust": _SIG + r"(?:\[\s*32\s*\.\.|\.split_at\(\s*32\s*\))", "python":
 # sig, msg = data[:64], data[64:]: takes an old signature off the front of a message
 _TAKEN = r"(?<![\w.])((?:\w*signature|\w*_sig|sig)(?:_?bytes)?)\b\s*(?:,\s*\w+\s*)*"
 CUT_OUT = {"python": _TAKEN + r"=\s*[\w.]+\[\s*(?:0\s*)?:\s*(64)\s*\]", "go": _TAKEN + r":?=\s*[\w.]+\[\s*(?:0\s*)?:\s*(64)\s*\]", "js": _TAKEN + r"=\s*[\w.]+\.(?:slice|subarray)\(\s*0\s*,\s*(64)\s*\)"}
+# signature = data[32:96], data[-64:] or data[i:i + 64]: the same from the middle or the end. The groups are where it starts, where it ends, and the size if it's written as i + 64
+_SLICE = {"python go": r":?=\s*[\w.]+\[\s*(-?\w+)\s*:\s*(?:(\d+)|\2\s*\+\s*(64))?\s*\]", "js": r"=\s*[\w.]+\.(?:slice|subarray)\(\s*(-?\w+)\s*(?:,\s*(?:(\d+)|\2\s*\+\s*(64))\s*)?\)"}
+CUT_FROM = {lang: _TAKEN + pattern for langs, pattern in _SLICE.items() for lang in langs.split()}
+def cut_size(start: str, end: str | None, size: str | None) -> int:
+    """How long the slice is, or 0 if the code doesn't say."""
+    if size: return int(size)
+    if end: return int(end) - int(start) if start.isdigit() else 0
+    return -int(start) if re.fullmatch(r"-\d+", start) else 0
 BUFFERS = {"rust": r"\b(\w*sig(?:nature)?)\s*(?::\s*&?(?:mut\s+)?\[u8;|=\s*\[0(?:u8)?;)\s*(\d+)\s*\]", "js": r"\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*=\s*(?:new\s+Uint8Array|Buffer\.alloc(?:Unsafe)?)\(\s*(\d+)\s*\)", "go": r"\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*(?:\s|:?=)\s*\[(\d+)\]byte|\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*:?=\s*make\(\[\]byte,\s*(\d+)\)", "java": r"\bbyte\s*\[\]\s*(\w*(?:[sS]ig|[sS]ignature)\w*)\s*=\s*new\s+byte\s*\[\s*(\d+)\s*\]"}
 HEADER_LIMITS = [r"\blarge_client_header_buffers\s+\d+\s+(\d+)([km]?)", r"max-http-(?:request-)?header-size\s*[:=]\s*['\"]?(\d+)\s*([km]?)", r"^\s*LimitRequestFieldSize\s+(\d+)()", r"maxHttpHeaderSize\s*=\s*\"(\d+)([km]?)\""]
 HEADER_LIMITS_IN_CODE = {"js": r"\bmaxHeaderSize\s*:\s*(\d+)\b(?!\s*[*<])", "go": r"\bMaxHeaderBytes\s*[:=]\s*(\d+)\b(?!\s*[*<])"}

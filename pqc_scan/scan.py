@@ -182,6 +182,8 @@ def breaks(lines: list[str], lang: str, path: str, test: bool) -> list[Break]:
             add(n, "code splits an old signature into two halves", 64, sizes.ML_DSA_65["signature"])
         elif lang in rules.CUT_OUT and (m := re.search(rules.CUT_OUT[lang], line)) and not rules.NOT_SIG.search(m[1]):
             add(n, "code expects the old signature length", int(m[2]), sizes.ML_DSA_65["signature"])
+        elif lang in rules.CUT_FROM and (m := re.search(rules.CUT_FROM[lang], line)) and rules.cut_size(*m.groups()[1:]) == 64 and not rules.NOT_SIG.search(m[1]):
+            add(n, "code expects the old signature length", 64, sizes.ML_DSA_65["signature"])
         if lang in rules.HEADER_LIMITS_IN_CODE and (m := re.search(rules.HEADER_LIMITS_IN_CODE[lang], line)) and int(m[1]) < sizes.need("token"):
             add(n, "request header limit is smaller than one signed token", int(m[1]), sizes.need("token"))
         if lang in rules.BUFFERS and (m := re.search(rules.BUFFERS[lang], line)) and 32 < int(m[m.lastindex]) < sizes.ML_DSA_65["signature"] and not rules.NOT_SIG.search(m[0]):
