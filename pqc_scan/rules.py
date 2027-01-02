@@ -58,6 +58,8 @@ RULES = [
     r("python", r"\bALGORITHMS\.(RS256|RS384|RS512|ES256|ES384|ES512)\b", "$1 token", SIGNATURE), r("python", r"\bALGORITHMS\.(RSA_OAEP(?:_256)?|RSA1_5|ECDH_ES\w*)\b", "$1", SECRECY),      # python-jose
     r("python", r"\bcrypto\.TYPE_(RSA|DSA)\b", "$1", KEYS), r("python", r"\b(?:JsonWebKey|JWK)\.generate(?:_key)?\((?:kty\s*=\s*)?['\"](RSA|EC|OKP)['\"]", "$1", KEYS),      # pyOpenSSL, Authlib, jwcrypto
     r("python", r"\beddsa\.new\(", "EdDSA", SIGNATURE), r("python", r"\bECC\.import_key\(", "elliptic curve", KEYS),
+    r("python", r"\bX(25519|448)PublicKey\.from_public_bytes\(", "X$1", SECRECY), r("python", r"\bEd(25519|448)PublicKey\.from_public_bytes\(", "Ed$1", SIGNATURE), r("python", r"\bRSA\.construct\(", "RSA", KEYS),
+    r("python", r"(?<![\w.])PKCS1_v1_5\.new\(", "RSA", SIGNATURE, needs="Signature import PKCS1_v1_5"), r("python", r"(?<![\w.])PKCS1_v1_5\.new\(", "RSA", SECRECY, needs="Cipher import PKCS1_v1_5"),
     # Java and Kotlin
     r("java", r"\bKeyAgreement\.getInstance\(\s*\"([^\"]+)\"", "$1", SECRECY),
     r("java", r"\bCipher\.getInstance\(\s*\"(RSA|ECIES)\b", "$1", SECRECY),
@@ -79,6 +81,11 @@ RULES = [
     r("js", r"\b(x25519|x448|secp256k1|p256|p384|p521)\.getSharedSecret\(", "$1", SECRECY, needs="@noble/"),
     r("js", r"\bnew\s+(?:\w+\.)?(?:EC|ec)\(\s*['\"](secp256k1|p\d{3}|curve25519|ed25519)['\"]", "$1", KEYS),
     r("js", r"\bnacl\.box(?:\.\w+)*\(", "X25519", SECRECY, needs="nacl"), r("js", r"\bnacl\.sign(?:\.\w+)*\(", "Ed25519", SIGNATURE, needs="nacl"),
+    r("js", r"\bsubtle\.(?:generateKey|importKey)\(.*?['\"](Ed25519)['\"]", "$1", SIGNATURE), r("js", r"\bsubtle\.(?:generateKey|importKey)\(.*?['\"](X25519)['\"]", "$1", SECRECY),
+    r("js", r"\bed\.(?:sign|verify)(?:Async)?\(", "ed25519", SIGNATURE, needs="@noble/ed25519"),
+    r("js", r"\b(ed25519|secp256k1)\.(?:sign|verify)\(", "$1", SIGNATURE, needs="ethereum-cryptography/"), r("js", r"\b(secp256k1)\.getSharedSecret\(", "$1", SECRECY, needs="ethereum-cryptography/"),
+    *(r("js", r"(?<![\w.])(?:sign|verify)\(\s*(?:null|undefined|['\"](?:RSA-)?SHA\d+['\"])\s*,", "RSA, ECDSA or Ed25519", SIGNATURE, re.I, needs=f"from {q}{m}crypto{q}") for q in "'\"" for m in ("", "node:")),
+    r("js", r"\bdiffieHellman\(\s*\{", "ECDH", SECRECY),
     r("js", r"\bnew\s+NodeRSA\(|\bpki\.rsa\.generateKeyPair\(", "RSA", KEYS),
     # Go
     r("go", r"\brsa\.(?:EncryptOAEP|EncryptPKCS1v15|DecryptOAEP|DecryptPKCS1v15)\(", "RSA", SECRECY),
@@ -116,6 +123,7 @@ RULES = [
     r("config", r"^\s*(?:HostKeyAlgorithms|PubkeyAccepted(?:Algorithms|KeyTypes)|CASignatureAlgorithms)[\s=]+\"?([^\s\"-][^\s\"]*)", "$1", SIGNATURE, re.I),
     r("config", r"\b(?:ssl-default-bind-curves|curves)\s+((?:X25519|P-\d+|secp\w+|prime\w+)(?:[: ][\w-]*\d[\w-]*)*)", "$1", SECRECY, re.I), r("config", r"^\s*key_type\s+(rsa|p|ed)\d+\s*$", "$1", KEYS),      # HAProxy and Caddy
     r("config", r"\b(?:ecdh_?[cC]urves|curvePreferences)\s*[:=]\s*(\[[^\]]+\])", "$1", SECRECY),      # Envoy and Traefik
+    r("config", r"^\s*ssl_dhparam\s+\S", "Diffie-Hellman", SECRECY),
     r("config", r"\bssl_ciphers\s+[^;]*(?<![!\w-])(ECDHE|DHE)\b", "$1", SECRECY),
     r("config", r"(?<![!\w-])(?:TLS_)?(ECDHE|DHE)[-_](?:RSA|ECDSA)[-_]", "$1", SECRECY),      # cipher lists for Apache, HAProxy, Java and others
     r("config", r"^\s*algorithm\s*:\s*['\"]?(RSA|ECDSA|Ed25519)['\"]?\s*$", "$1", KEYS),      # cert-manager and other YAML
@@ -155,7 +163,7 @@ RULES = [
 SPELLING = {"rsa": "RSA", "Rsa": "RSA", "Rsassa": "RSA", "ecdsa": "ECDSA", "Ecdsa": "ECDSA", "dsa": "DSA", "ed25519": "Ed25519", "ec": "elliptic curve", "p": "elliptic curve", "ed": "Ed25519", "EC": "elliptic curve", "Ecc": "elliptic curve"}      # one name for each, so the report counts them together
 NAMES = {"signature": r"(?:\w*_)?(?:signature|sig)(?:_\w+)?|\w*[sS]ignature", "public key": r"(?:\w*_)?(?:public_?key|pub_?key)(?:_\w+)?|\w*[pP]ublicKey", "token": r"(?:\w*_)?(?:jwt|access_token|id_token|auth_token)|\w*(?:Jwt|AccessToken|IdToken|AuthToken)"}
 # Names that say the value is an HMAC or a hash. Quantum computers don't break those, so their columns can stay.
-NOT_PUBLIC_KEY = re.compile(r"hmac|webhook|e?mail_?signature|hash|digest|checksum|(?:token|code|cookie|session|url|request|challenge)_?signature", re.I)
+NOT_PUBLIC_KEY = re.compile(r"hmac|webhook|(?:method|function|type|call)_?signature|designature|e?mail_?signature|hash|digest|checksum|(?:token|code|cookie|session|url|request|challenge)_?signature", re.I)
 # A key file that only says "PRIVATE KEY" names its algorithm inside, as a number (an OID).
 KEY_FILE = re.compile(r"-----BEGIN (?:ENCRYPTED |OPENSSH )?(?:PRIVATE|PUBLIC) KEY-----([^-]*)")
 KEY_IN_CODE = re.compile(r"-----BEGIN (?:ENCRYPTED |OPENSSH )?(?:PRIVATE|PUBLIC) KEY-----((?:[A-Za-z0-9+/=]|\\[nr]|[\s\"',`])*)")
@@ -169,7 +177,7 @@ RAW = re.compile(r"binary|byte|buffer", re.I)       # these columns hold bytes, 
 # The size is always the last group, and it's compared with what the new algorithm needs.
 COLUMNS = [
     (("sql",), r"[\"`\[]?\b({name})\b[\"`\]]?\s+(?:(?:set\s+data\s+)?type\s+)?\[?(?:n?varchar2?|n?char|varbinary|binary|character varying)\]?\s*\(\s*(\d+)"),
-    (("python",), r"\b({name})\b\s*(?::[^=]+)?=\s*(?:\w+\.)*(?:Column|mapped_column|CharField|BinaryField)\((?:(?!Column\().)*?(?:String|VARCHAR|LargeBinary|max_length\s*=|length\s*=)\s*\(?\s*(\d+)"),
+    (("python",), r"\b({name})\b\s*(?::[^=]+)?=\s*(?:Field\(.*?\bsa_column\s*=\s*)?(?:\w+\.)*(?:Column|mapped_column|CharField|BinaryField)\((?:(?!Column\().)*?(?:String|VARCHAR|LargeBinary|max_length\s*=|length\s*=)\s*\(?\s*(\d+)"),
     (("python",), r"\b(?:Column|mapped_column)\(\s*['\"]({name})['\"]\s*,(?:(?!Column\().)*?(?:String|VARCHAR|LargeBinary|Unicode)\(\s*(?:length\s*=\s*)?(\d+)"),
     (("python",), r"\balter_column\(\s*(?:['\"]\w+['\"]\s*,\s*)?['\"]({name})['\"]\s*,.*?\btype_\s*=\s*(?:\w+\.)*(?:String|VARCHAR|LargeBinary|Unicode)\(\s*(?:length\s*=\s*)?(\d+)"),
     (("js",), r"\b({name})\b\s*:\s*\{[^{}]*\b(?:DataTypes|Sequelize)\.(?:STRING|CHAR)\(\s*(\d+)"),
@@ -183,7 +191,9 @@ COLUMNS = [
 # Input checks that turn away anything longer: pydantic, zod and Mongoose
 INPUT_LIMITS = [
     (("python",), r"\b({name})\b\s*:[^=]+=\s*Field\((?:(?!Field\().)*?max_length\s*=\s*(\d+)"),
-    (("js",), r"\b({name})\b\s*:\s*z\.string\(\)(?:\.\w+\([^()]*\))*?\.(?:max|length)\(\s*(\d+)"),
+    (("python",), r"\b({name})\b\s*:\s*(?:\w+\[\s*)*(?:[\w.| ]+,\s*)?(?:\w+\.)*(?:Field|StringConstraints|constr)\([^()]*?\bmax_length\s*=\s*(\d+)"),      # Annotated[str, Field(max_length=128)]
+    (("js",), r"\b({name})\b\s*:\s*(?:z|[Jj]oi|[Yy]up)\.string\(\)(?:\.\w+\([^()]*\))*?\.(?:max|length)\(\s*(\d+)"),
+    (("js",), r"\b({name})\b\s*:\s*(?:z|[Jj]oi|[Yy]up)\.string\(\)(?:\.\w+\([^()]*\))*?\.(?:regex|matches|pattern)\(\s*/\^[^/]*\{(?:\d+,)?(\d+)\}\$/"),
     (("go",), r"\b({name})\s+\*?(?:string|\[\]byte)\s+`[^`]*\b(?:validate|binding):\"[^\"]*\b(?:len|max|lte)=(\d+)"),
     (("sql",), r"\b(?:octet_|char_|character_)?len(?:gth)?\(\s*[\"`\[]?({name})[\"`\]]?\s*\)\s*(?:<=|=|<)\s*(\d+)"),
     (("js",), r"\b({name})\b\s*:\s*\{[^{}]*\bmax[lL]ength\s*:\s*(\d+)"),
@@ -193,6 +203,8 @@ SCHEMA_LIMITS = {
     "json": r"\"(?P<name>{name})\"\s*:\s*\{[^{}]*?\"maxLength\"\s*:\s*(?P<size>\d+)",
     "config": r"^(?P<indent>[ ]*)(?P<name>{name}):(?:[ ]*\{[^{}\n]*?|[ ]*\n(?P<child>(?P=indent)[ ]+)(?:[^ \n][^\n]*\n(?:(?P=child)[^\n]*\n)*?(?P=child))?)\bmaxLength:[ ]*(?P<size>\d+)",
 }
+# A curve list in YAML, one curve on each line
+CURVE_LIST = re.compile(r"^[ ]*(?:-[ ]+)?(?:ecdh_?curves|curve_?preferences|curves):[ ]*\n(?P<items>(?:[ ]*-[ ]*['\"]?(?:X25519\w*|CurveP\d+|P-?\d{3}|secp\d+r1|prime256v1)['\"]?[ ]*(?:\n|$))+)", re.I | re.M)
 # The size is above the field: @Column(length = 64) private String signature; in Java and Kotlin, or @Column({ length: 64 }) signature: string; in TypeORM
 _ARGS = r"\([^()]*(?:\([^()]*\)[^()]*)*\)"
 ANNOTATED = re.compile(rf"@(?P<by>Column|Size|Length|MaxLength)(?P<args>{_ARGS})(?:\s*@[\w.]+(?:{_ARGS})?)*\s*(?:(?:private|protected|public|final|static|readonly|lateinit|var|val|open|override)\s+)*"
@@ -201,9 +213,11 @@ ATTRIBUTE = re.compile(r"\[(?:[\w., ()\"=]*,\s*)?(?:MaxLength|StringLength|Lengt
 # Entity Framework: .Property(x => x.Signature).IsRequired().HasMaxLength(128)
 FLUENT = re.compile(r"\.Property(?:<(?P<type>[^>]+)>)?\(\s*(?:\w+\s*=>\s*\w+\.|\")(?P<name>\w+)\"?\s*\)(?:(?!\.Property\b)[^;]){0,300}?\.(?:HasMaxLength\(\s*|HasColumnType\(\s*\"(?:n?varchar|varbinary|n?char|binary)\()(?P<size>\d+)")
 ANNOTATED_SIZE = re.compile(r"\b(?:length|max)\s*[:=]\s*['\"]?(\d+)|(?:char|binary)\((\d+)\)", re.I)
+# Words with "sig" in them that aren't signatures: assignments, insights, signals, signers, signup
+NOT_SIG = re.compile(r"assign|design|insig|resign|signal|sigma|signer|sign_?(?:up|in|out|on)|signific|consign|sigint|sigterm", re.I)
 LENGTH_CHECKS = {
-    "python": r"\blen\(\s*(?:\w+\.)*\w*(?:sig|signature)\w*\s*\)\s*(?:==|!=|<=|>|(?:not\s+)?in\s*[(\[{])\s*(64|70|71|72|96|128|132|256|384|512)\b",
-    "js": r"\b\w*(?:sig|signature)\w*\.(?:length|byteLength)\s*(?:===?|!==?|<=|>)\s*(64|70|71|72|96|128|132|256|384|512)\b",
+    "python": r"\blen\(\s*(?:[\w.]+\(\s*)?(?:\w+\.)*\w*(?:sig|signature)\w*(?:\s*(?:,[^()]*)?\))?\s*\)\s*(?:==|!=|<=|>|(?:not\s+)?in\s*[(\[{])\s*(64|70|71|72|96|128|132|256|384|512)\b",
+    "js": r"\b(?:\w*(?:sig|signature)\w*|from\([^()]*(?:sig|signature)[^()]*\))\.(?:length|byteLength)\s*(?:===?|!==?|<=|>)\s*(64|70|71|72|96|128|132|256|384|512)\b",
     "java": r"\b\w*(?:sig|signature)\w*(?:\(\))?\.length(?:\(\))?\s*(?:==|!=|<=|>)\s*(64|70|71|72|96|128|132|256|384|512)\b",
     "go": r"\blen\(\s*(?:\w+\.)*\w*(?:sig|signature)\w*\s*\)\s*(?:==|!=|<=|>)\s*(ed25519\.SignatureSize|64|70|71|72|96|128|132|256|384|512)\b",
 }
@@ -213,6 +227,9 @@ REVERSED_CHECKS = {lang: r"(?<![\w.])(64|70|71|72|96|128|132|256|384|512)\s*(?:=
     "python": r"len\(\s*(?:\w+\.)*\w*(?:sig|signature)\w*\s*\)", "go": r"len\(\s*(?:\w+\.)*\w*(?:sig|signature)\w*\s*\)",
     "js": r"(?:\w+\.)*\w*(?:sig|signature)\w*\.(?:length|byteLength)\b", "java": r"(?:\w+\.)*\w*(?:sig|signature)\w*(?:\(\))?\.length\b"}.items()}
 REVERSED_CHECKS["csharp"] = REVERSED_CHECKS["java"]
-BUFFERS = {"go": r"\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s+\[(\d+)\]byte|\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*:?=\s*make\(\[\]byte,\s*(\d+)\)", "java": r"\bbyte\s*\[\]\s*(\w*(?:[sS]ig|[sS]ignature)\w*)\s*=\s*new\s+byte\s*\[\s*(\d+)\s*\]"}
+# r, s = sig[:32], sig[32:64]: takes an old signature apart into its two halves
+_SIG = r"\b(?:\w+\.)*(?:\w*signature|\w*_sig|sig)(?:_?bytes)?"
+HALVES = {"python": _SIG + r"\[\s*32\s*:", "go": _SIG + r"\[\s*32\s*:", "js": _SIG + r"\.(?:slice|subarray|substring)\(\s*32\b"}
+BUFFERS = {"js": r"\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*=\s*(?:new\s+Uint8Array|Buffer\.alloc(?:Unsafe)?)\(\s*(\d+)\s*\)", "go": r"\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*(?:\s|:?=)\s*\[(\d+)\]byte|\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*:?=\s*make\(\[\]byte,\s*(\d+)\)", "java": r"\bbyte\s*\[\]\s*(\w*(?:[sS]ig|[sS]ignature)\w*)\s*=\s*new\s+byte\s*\[\s*(\d+)\s*\]"}
 HEADER_LIMITS = [r"\blarge_client_header_buffers\s+\d+\s+(\d+)([km]?)", r"max-http-(?:request-)?header-size\s*[:=]\s*['\"]?(\d+)\s*([km]?)", r"^\s*LimitRequestFieldSize\s+(\d+)()", r"maxHttpHeaderSize\s*=\s*\"(\d+)([km]?)\""]
 COOKIE = re.compile(r"(?:set_cookie|setCookie|res\.cookie|cookies\(?\)?\.set)\(.*\b(?:\w*jwt\w*|(?:access|id|auth|session)_?token)\b", re.I)

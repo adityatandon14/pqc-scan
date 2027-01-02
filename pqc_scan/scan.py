@@ -98,6 +98,9 @@ def uses(lines: list[str], lang: str, path: str, test: bool) -> list[Use]:
                     seen.add((name, rule.job)); out.append(Use(path, n, name, rule.job, line.strip()[:160], test))
         lists = [u for u in out[first:] if u.job == rules.SECRECY and re.search(r"[,:]", u.algorithm)]
         out[first:] = [u for u in out[first:] if not any(u is not x and u.algorithm in re.split(r"[,:]", x.algorithm) for x in lists)]   # one setting, one finding
+    for m in rules.CURVE_LIST.finditer(text) if lang == "config" else ():
+        names = re.findall(r"[\w-]*\w", re.sub(r"(?m)^[ ]*-", "", m["items"]))
+        if "mlkem" not in m["items"].lower(): out.append(Use(path, text.count("\n", 0, m.start("items")) + 1, ",".join(names), rules.SECRECY, lines[text.count("\n", 0, m.start("items"))].strip()[:160], test))
     return out
 
 
@@ -148,9 +151,11 @@ def breaks(lines: list[str], lang: str, path: str, test: bool) -> list[Break]:
                     if m.start() > own: continue
                     rest = line[m.end():].split(",")[0] if lang == "sql" else call      # in SQL, "primary key" may belong to another column
                     column(n, kind, m[1], int(m[m.lastindex]), bool(rules.RAW.search(m[0])), rest, what)
-        if lang in rules.LENGTH_CHECKS and (m := re.search(rules.LENGTH_CHECKS[lang], line, re.I) or re.search(rules.REVERSED_CHECKS[lang], line, re.I)):
+        if lang in rules.LENGTH_CHECKS and (m := re.search(rules.LENGTH_CHECKS[lang], line, re.I) or re.search(rules.REVERSED_CHECKS[lang], line, re.I)) and not rules.NOT_SIG.search(m[0]):
             add(n, "code expects the old signature length", int(m[1]) if m[1].isdigit() else 64, sizes.ML_DSA_65["signature"])
-        if lang in rules.BUFFERS and (m := re.search(rules.BUFFERS[lang], line)) and 32 < int(m[m.lastindex]) < sizes.ML_DSA_65["signature"]:
+        elif lang in rules.HALVES and re.search(rules.HALVES[lang], line, re.I):
+            add(n, "code splits an old signature into two halves", 64, sizes.ML_DSA_65["signature"])
+        if lang in rules.BUFFERS and (m := re.search(rules.BUFFERS[lang], line)) and 32 < int(m[m.lastindex]) < sizes.ML_DSA_65["signature"] and not rules.NOT_SIG.search(m[0]):
             add(n, "signature buffer too small", int(m[m.lastindex]), sizes.ML_DSA_65["signature"])
         if lang in ("python", "js", "java", "go") and rules.COOKIE.search(line):
             add(n, "signed token in a cookie (browsers stop at 4,096 bytes)", 4096, sizes.need("token"))

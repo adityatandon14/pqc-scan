@@ -537,3 +537,43 @@ def test_leaves_other_c_sharp_alone(tmp_path, code): assert found(put(tmp_path, 
     ("[MaxLength(8000)]\npublic string Signature { get; set; }", []), ("[MaxLength(64)]\npublic string WebhookSignature { get; set; }", []), ("[MaxLength(64)]\npublic string Name { get; set; }\npublic string Signature { get; set; }", []),
     ("b.Property(x => x.Signature);\nb.Property(x => x.Name).HasMaxLength(64);", []), ("b.Property(x => x.Signature).IsRequired().Property(x => x.Name).HasMaxLength(64);", []), ("b.Property(x => x.Data).HasMaxLength(4000);", [])])
 def test_sizes_in_c_sharp(tmp_path, code, has): assert [b.has for b in put(tmp_path, "A.cs", code)["breaks"]] == has
+
+
+NOBLE = "import * as ed from '@noble/ed25519'\n"
+WEB3 = "import { secp256k1 } from 'ethereum-cryptography/secp256k1'\n"
+
+
+@pytest.mark.parametrize("name, code, algorithm, job", [
+    ("a.py", "k = X25519PublicKey.from_public_bytes(b)", "X25519", "secrecy"), ("a.py", "k = Ed25519PublicKey.from_public_bytes(b)", "Ed25519", "signature"), ("a.py", "k = RSA.construct((n, e))", "RSA", "keys"),
+    ("a.py", "from Crypto.Signature import PKCS1_v1_5\ns = PKCS1_v1_5.new(key).sign(h)", "RSA", "signature"), ("a.py", "from Crypto.Cipher import PKCS1_v1_5\nc = PKCS1_v1_5.new(key)", "RSA", "secrecy"),
+    ("a.ts", "await crypto.subtle.generateKey('Ed25519', true, ['sign'])", "Ed25519", "signature"), ("a.ts", "await crypto.subtle.importKey('jwk', j, 'X25519', true, [])", "X25519", "secrecy"),
+    ("a.ts", NOBLE + "await ed.signAsync(m, k)", "ed25519", "signature"), ("a.ts", WEB3 + "secp256k1.sign(m, k)", "secp256k1", "signature"), ("a.ts", WEB3 + "secp256k1.getSharedSecret(a, b)", "secp256k1", "secrecy"),
+    ("a.ts", "import { sign } from 'node:crypto'\nconst s = sign('sha256', data, key)", "RSA, ECDSA or Ed25519", "signature"), ("a.ts", "const s = crypto.diffieHellman({ privateKey, publicKey })", "ECDH", "secrecy"),
+    ("nginx.conf", "ssl_dhparam /etc/nginx/dh.pem;", "Diffie-Hellman", "secrecy"), ("t.yaml", "tls:\n  curvePreferences:\n    - X25519\n    - CurveP256\n  other: 1", "X25519,CurveP256", "secrecy")])
+def test_finds_calls_and_settings_that_used_to_be_missed(tmp_path, name, code, algorithm, job): assert found(put(tmp_path, name, code)) == [(algorithm, job)]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.ts", "import { sign } from './jwt'\nsign('sha256', data)"), ("a.ts", "document.sign('sha256', data, key)"), ("a.ts", "await crypto.subtle.importKey('raw', k, 'AES-GCM', true, [])"), ("nginx.conf", "# ssl_dhparam dh.pem;"),
+    ("a.ts", "import { ed } from './editor'\ned.sign(x)"), ("t.yaml", "curves:\n  - linear\n  - ease-in")])
+def test_leaves_calls_with_similar_names_alone(tmp_path, name, code): assert found(put(tmp_path, name, code)) == []
+
+
+def test_a_curve_list_with_ml_kem_in_it_is_fine(tmp_path): assert {j for _, j in found(put(tmp_path, "t.yaml", "curvePreferences:\n  - X25519MLKEM768\n  - X25519\n"))} == {"done"}
+
+
+@pytest.mark.parametrize("name, code, has", [
+    ("a.py", "class T(SQLModel):\n  signature: str = Field(sa_column=Column(String(128)))", 128), ("a.py", "class T(BaseModel):\n  signature: constr(max_length=128)", 128),
+    ("a.py", "class T(BaseModel):\n  signature: Annotated[str, Field(max_length=128)]", 128), ("a.py", "class T(BaseModel):\n  public_key: Annotated[str, StringConstraints(min_length=1, max_length=128)]", 128),
+    ("a.py", "r, s = sig[:32], sig[32:64]", 64), ("a.py", "r = int.from_bytes(signature[:32], 'big')\ns = int.from_bytes(signature[32:], 'big')", 64), ("a.py", "if len(base64.b64decode(signature)) != 64: raise E", 64),
+    ("a.go", "r, s := new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:])", 64), ("a.ts", "const r = signature.slice(0, 32), s = signature.slice(32, 64)", 64), ("a.ts", "const s = sig.subarray(32)", 64),
+    ("a.ts", "const S = Joi.object({ signature: Joi.string().max(128).required() })", 128), ("a.ts", "const S = yup.object({ signature: yup.string().max(128) })", 128), ("a.ts", "const S = z.object({ signature: z.string().regex(/^[0-9a-f]{128}$/) })", 128),
+    ("a.ts", "if (Buffer.from(signature, 'base64').length !== 64) throw e", 64), ("a.ts", "const sig = new Uint8Array(64)", 64), ("a.ts", "const signature = Buffer.alloc(64)", 64), ("a.go", "sig := [64]byte{}", 64)])
+def test_finds_more_places_that_assume_the_old_size(tmp_path, name, code, has): assert [b.has for b in put(tmp_path, name, code)["breaks"]] == [has]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.ts", "if (assignments.length > 64) throw e"), ("a.py", "if len(insights) > 64: trim()"), ("a.py", "if len(signals) == 128: stop()"), ("A.java", "if (design.length() > 256) return;"), ("a.go", "if len(signers) > 64 {"), ("a.go", "signal := make([]byte, 128)"),
+    ("a.sql", "CREATE TABLE t (method_signature varchar(128));"), ("a.py", "designature = Column(String(64))"), ("a.py", "def f(signature: str, name: Annotated[str, Field(max_length=10)]): ..."),
+    ("a.ts", "const signal = new Uint8Array(64)"), ("a.py", "x = signals[32:64]"), ("a.ts", "const S = z.object({ signature: z.string().regex(/^[0-9a-f]{9000}$/) })")])
+def test_leaves_words_that_only_look_like_signature_alone(tmp_path, name, code): assert put(tmp_path, name, code)["breaks"] == []
