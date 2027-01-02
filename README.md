@@ -85,7 +85,9 @@ Key files that only say `PRIVATE KEY` or `PUBLIC KEY` are opened to see which al
 
 C# was added in January 2027. One of the 30 projects is written in it. pqc-scan finds 36 uses there, all 36 were read, and all were real.
 
-There's no such check for Java, JavaScript, C# or the size list. Those have unit tests only.
+There's no such check for Java, JavaScript or C#. Those have unit tests only.
+
+**The size list is less exact.** In the same 30 projects it has 11 findings outside test folders. All 11 were read. Six are right: two length checks on Ed25519 signatures, three columns for login tokens and one for a public key. Five are wrong, all in one project (Ory Hydra): its `signature` column holds a secret-key code (an HMAC), which quantum computers don't break. Eight more like those are now skipped, because the table uses the column as its key. So look at each one before you change anything.
 
 **A real example.** Auth.js stores login tokens in MySQL through its Drizzle adapter (version 1.11.3). The `id_token` column holds [2,048 characters](https://github.com/nextauthjs/next-auth/blob/a1a16a5a7780488c7449feece410033f445d0b31/packages/adapter-drizzle/src/lib/mysql.ts#L62). An ML-DSA-65 signature alone takes 4,412. Nothing is wrong today. It stops fitting when a login provider starts signing with ML-DSA.
 

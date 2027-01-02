@@ -134,12 +134,23 @@ def whole_call(lines: list[str], n: int, most: int = 8) -> str:
     return out
 
 
+def looked_up_by(text: str) -> list[tuple[int, int]]:
+    """Tables in a SQL file whose key is a signature, as (first line, last line). A value that rows are looked up by is a hash or an HMAC.
+    The key can be at the end of the table, or in a statement of its own after it."""
+    out, key = [], r"(?:PRIMARY\s+KEY|UNIQUE(?:\s+(?:KEY|INDEX))?)\s*(?:[\"`\[]?\w+[\"`\]]?\s*)?\(\s*[\"`\[]?\w*signature\b"
+    for m in re.finditer(r"\bCREATE\s+(?:\w+\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([^\s(]+)\s*\(.*?(?:;|\Z)", text, re.I | re.S):
+        name = re.escape(re.split(r"\.", m[1])[-1].strip("\"`[]"))
+        later = rf"\bALTER\s+TABLE\s+(?:ONLY\s+)?(?:[\w\"`]+\.)?[\"`\[]?{name}[\"`\]]?\s[^;]*?{key}|\bCREATE\s+UNIQUE\s+INDEX\s[^;(]*\bON\s+(?:ONLY\s+)?(?:[\w\"`]+\.)?[\"`\[]?{name}[\"`\]]?\s*(?:USING\s+\w+\s*)?\(\s*[\"`\[]?\w*signature\b"
+        if re.search(key, m[0], re.I) or re.search(later, text, re.I): out.append((text.count("\n", 0, m.start()) + 1, text.count("\n", 0, m.end()) + 1))
+    return out
+
+
 def breaks(lines: list[str], lang: str, path: str, test: bool) -> list[Break]:
-    out = []
+    out, keyed = [], looked_up_by("\n".join(lines)) if lang == "sql" else []
     def add(n, what, has, needs): out.append(Break(path, n, what, has, needs, lines[n - 1].strip()[:160], test))
     def column(n, kind, name, has, raw, rest, what="column too small"):
         needs = sizes.need(kind, raw)
-        if has < needs and not rules.NOT_PUBLIC_KEY.search(name) and not (kind == "signature" and re.search(r"primary key|unique", rest, re.I)): add(n, f"{kind} {what}", has, needs)
+        if has < needs and not rules.NOT_PUBLIC_KEY.search(name) and not (kind == "signature" and (re.search(r"primary key|unique", rest, re.I) or any(a <= n <= b for a, b in keyed))): add(n, f"{kind} {what}", has, needs)
     for n, line in enumerate(lines if lang != "json" else [], 1):
         named = re.search(r"sig|key|jwt|token|column", line, re.I)
         own = len(line); call = whole_call(lines, n) if named and lang in ("python", "js", "csharp") else line

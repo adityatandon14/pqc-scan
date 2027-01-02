@@ -577,3 +577,15 @@ def test_finds_more_places_that_assume_the_old_size(tmp_path, name, code, has): 
     ("a.sql", "CREATE TABLE t (method_signature varchar(128));"), ("a.py", "designature = Column(String(64))"), ("a.py", "def f(signature: str, name: Annotated[str, Field(max_length=10)]): ..."),
     ("a.ts", "const signal = new Uint8Array(64)"), ("a.py", "x = signals[32:64]"), ("a.ts", "const S = z.object({ signature: z.string().regex(/^[0-9a-f]{9000}$/) })")])
 def test_leaves_words_that_only_look_like_signature_alone(tmp_path, name, code): assert put(tmp_path, name, code)["breaks"] == []
+
+
+@pytest.mark.parametrize("rest", [
+    ',\n  id int,\n  PRIMARY KEY (signature)\n);', ',\n  CHECK (id > 0),\n  CONSTRAINT "primary" PRIMARY KEY (signature ASC)\n);', ',\n  nid char(36),\n  PRIMARY KEY (`signature`,`nid`)\n) ENGINE=InnoDB;',
+    ',\n  UNIQUE (signature)\n);', ',\n  UNIQUE KEY `sig_idx` (`signature`)\n);', "\n);\nALTER TABLE ONLY public.t\n    ADD CONSTRAINT t_pkey PRIMARY KEY (signature);", "\n);\nCREATE UNIQUE INDEX t_idx ON t (signature);"])
+def test_a_signature_that_rows_are_looked_up_by_is_a_hash(tmp_path, rest): assert put(tmp_path, "a.sql", "CREATE TABLE public.t (\n  signature varchar(128) NOT NULL" + rest)["breaks"] == []
+
+
+@pytest.mark.parametrize("rest", [
+    ",\n  id int,\n  PRIMARY KEY (id)\n);", ",\n  id int,\n  PRIMARY KEY (id, signature)\n);", ",\n  id int\n);\nCREATE TABLE u (\n  signature text,\n  PRIMARY KEY (signature)\n);", "\n);\nALTER TABLE other ADD PRIMARY KEY (signature);",
+    "\n);\nCREATE INDEX t_idx ON t (signature);", "\n);\nCREATE UNIQUE INDEX o_idx ON other (signature);"])
+def test_another_key_or_table_does_not_hide_a_signature_column(tmp_path, rest): assert [b.has for b in put(tmp_path, "a.sql", "CREATE TABLE t (\n  signature varchar(128) NOT NULL" + rest)["breaks"]] == [128]
