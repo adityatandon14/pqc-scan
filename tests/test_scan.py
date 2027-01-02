@@ -841,7 +841,7 @@ def test_renamed_imports_and_more_places_for_keys(tmp_path, name, code, algorith
 
 
 @pytest.mark.parametrize("name, code", [("a.py", "import numpy as rsa_np\nfrom util import rsa as r\nr.generate_private_key()"), ("a.sh", "openssl dgst -sha256 -hmac key -sign-me f"), ("a.sh", "openssl dgst -sha256 app.tar"), ("a.ts", "import { secp256k1 as secp } from './mine';\nsecp.sign(m, k)")])
-def test_names_close_to_those_are_left_alone(tmp_path, name, code): assert found(put(tmp_path, name, code)) == []
+def test_names_close_to_signing_commands_are_left_alone(tmp_path, name, code): assert found(put(tmp_path, name, code)) == []
 
 
 @pytest.mark.parametrize("name, code", [
@@ -1089,7 +1089,7 @@ def test_keys_read_from_a_file_and_email_signing(tmp_path, name, code, expected)
     ("a.go", "c, err := x509.ParseCertificate(b)"), ("a.rs", "let k = PKey::hmac(b)?;"), ("a.sh", "minisign -Vm file -P key"), ("a.sh", "echo run opendkim-genkey first"),
     ("a.yaml", "image: app@sha256-rsa"), ("a.yaml", "webhook: hmac-sha256"),
 ])
-def test_names_close_to_those_are_left_alone(tmp_path, name, code): assert found(put(tmp_path, name, code)) == []
+def test_names_close_to_key_loading_are_left_alone(tmp_path, name, code): assert found(put(tmp_path, name, code)) == []
 
 
 def test_a_key_whose_type_is_named_on_the_same_line_is_listed_once(tmp_path):
