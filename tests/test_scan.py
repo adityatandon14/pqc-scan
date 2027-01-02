@@ -908,3 +908,40 @@ def test_more_places_too_small_for_a_new_signature(tmp_path, name, code, what, h
 @pytest.mark.parametrize("name, code", [
     ("a.kt", "if (signatures.size() > 64) throw X()"), ("a.cs", 'Response.Cookies.Append("theme", "dark");')])
 def test_counts_and_other_cookies_are_left_alone(tmp_path, name, code): assert put(tmp_path, name, code)["breaks"] == []
+
+
+@pytest.mark.parametrize("name, code, algorithm, job", [
+    ("A.java", 'static final String ALG = "RSA/ECB/OAEPWithSHA-256AndMGF1Padding";\nCipher c = Cipher.getInstance(ALG);', "RSA", "secrecy"),
+    ("a.cs", "using var key = cert.GetRSAPrivateKey();", "RSA", "keys"), ("a.cs", "var key = cert.GetECDsaPublicKey();", "ECDSA", "signature"),
+    ("a.go", "priv := ed25519.NewKeyFromSeed(seed)", "Ed25519", "signature"), ("a.go", "err := ed25519.VerifyWithOptions(pub, m, sig, o)", "Ed25519", "signature"),
+    ("a.rs", "use k256::schnorr::SigningKey;\nlet k = SigningKey::random(&mut rng);", "secp256k1", "signature"),
+    ("a.js", "import * as secp from '@noble/secp256k1';\nconst s = await secp.signAsync(m, k);", "secp256k1", "signature"),
+    ("a.js", "import * as secp from '@noble/secp256k1';\nconst s = secp.getSharedSecret(a, b);", "secp256k1", "secrecy"),
+    ("a.py", "import paramiko\nkey = paramiko.RSAKey(filename='x')", "RSA", "keys"), ("a.py", "from paramiko import Ed25519Key\nkey = Ed25519Key(filename='x')", "Ed25519", "keys"),
+    ("a.sh", "ssh-keygen -b 4096 -f key -N ''", "SSH key", "keys"), ("a.sh", "ssh-keygen -A", "SSH key", "keys"),      # the type is whatever that version of ssh-keygen makes
+])
+def test_keys_named_in_a_constant_or_read_from_a_file(tmp_path, name, code, algorithm, job): assert found(put(tmp_path, name, code)) == [(algorithm, job)]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.sh", "ssh-keygen -R example.com"), ("a.sh", "ssh-keygen -y -f key > key.pub"), ("a.sh", "ssh-keygen -lf key.pub"), ("a.sh", "ssh-keygen -F host -f known_hosts"), ("a.sh", "ssh-keygen -p -f key -N ''"),
+    ("a.py", "import paramiko\nclass RSAKey(PKey): pass"), ("a.js", "const secp = mine;\nsecp.sign(m)"), ("A.java", 'String s = "AES/ECB/PKCS5Padding";'),
+])
+def test_other_key_commands_and_names_are_left_alone(tmp_path, name, code): assert found(put(tmp_path, name, code)) == []
+
+
+@pytest.mark.parametrize("name, code, what, has, line", [
+    ("a.py", "response.set_cookie(\n    key='access_token',\n    value=token,\n)", "signed token in a cookie (browsers stop at 4,096 bytes)", 4096, 1), ("a.ts", "res.cookie(\n  'jwt',\n  token,\n);", "signed token in a cookie (browsers stop at 4,096 bytes)", 4096, 1),
+    ("a.py", "migrations.AddField(\n    model_name='doc',\n    name='signature',\n    field=models.CharField(max_length=128),\n)", "signature column too small", 128, 1),
+    ("a.py", "fields=[\n    ('id', models.AutoField()),\n    ('signature', models.CharField(max_length=128)),\n]", "signature column too small", 128, 3),
+    ("a.js", "const r = signature.slice(0, 64), s = signature.slice(64, 128)", "code splits an old signature into two halves", 64, 1), ("a.ts", "const s = '0x' + signature.slice(66, 130)", "code splits an old signature into two halves", 64, 1),
+    ("a.py", "s = int(signature[64:128], 16)", "code splits an old signature into two halves", 64, 1), ("A.java", "byte[] s = Arrays.copyOfRange(signature, 32, 64);", "code splits an old signature into two halves", 64, 1),
+])
+def test_cookies_migrations_and_split_signatures(tmp_path, name, code, what, has, line): assert [(b.what, b.has, b.line) for b in put(tmp_path, name, code)["breaks"]] == [(what, has, line)]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.py", "response.set_cookie(\n    key='theme',\n    value=dark,\n)\ntoken = access_token"), ("a.py", "fields=[('signature', models.TextField()), ('name', models.CharField(max_length=128))]"),
+    ("a.py", "migrations.AddField(model_name='signature', name='title', field=models.CharField(max_length=128))"), ("a.js", "log(signature.slice(0, 64))"), ("a.js", "const s = text.slice(64, 128)"),
+])
+def test_other_cookies_fields_and_slices_are_left_alone(tmp_path, name, code): assert put(tmp_path, name, code)["breaks"] == []

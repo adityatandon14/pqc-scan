@@ -148,6 +148,15 @@ def whole_call(lines: list[str], n: int, most: int = 8) -> str:
     return out
 
 
+def one_call(lines: list[str], n: int, start: int, most: int = 12) -> str:
+    """The call that starts at `start` on line n, up to the bracket that closes it, even if that is some lines below."""
+    text, depth = " ".join([lines[n - 1][start:], *(x.strip() for x in lines[n:n + most])]), 0
+    for at, c in enumerate(text):
+        depth += (c == "(") - (c == ")")
+        if c == ")" and not depth: return text[:at + 1]
+    return lines[n - 1][start:]
+
+
 def tests_start(lines: list[str]) -> int | None:
     """Rust keeps its tests at the end of the file they test. The line they start on, if there are any."""
     text = "\n".join(lines)
@@ -176,7 +185,7 @@ def breaks(lines: list[str], lang: str, path: str, test: bool) -> list[Break]:
         needs = sizes.need(kind, raw)
         if has < needs and not rules.NOT_PUBLIC_KEY.search(name) and not rules.DESCRIBES.search(name) and not (kind == "signature" and (re.search(r"primary key|unique", rest, re.I) or any(a <= n <= b for a, b in keyed))): add(n, f"{kind} {what}", has, needs)
     for n, line in enumerate(lines if lang != "json" else [], 1):
-        named = re.search(r"sig|key|jwt|token|column", line, re.I)
+        named = re.search(r"sig|key|jwt|token|column|(?:add|alter)field", line, re.I)
         own = len(line); call = whole_call(lines, n) if named and lang in ("python", "js", "csharp") else line
         for kind, name in rules.NAMES.items() if named else ():
             for langs, pattern in rules.COLUMNS + rules.INPUT_LIMITS:
@@ -203,7 +212,7 @@ def breaks(lines: list[str], lang: str, path: str, test: bool) -> list[Break]:
             add(n, "request header limit is smaller than one signed token", int(m[1]), sizes.need("token"))
         if lang in rules.BUFFERS and (m := re.search(rules.BUFFERS[lang], line)) and 32 < int(m[m.lastindex]) < sizes.ML_DSA_65["signature"] and not rules.NOT_SIG.search(m[0]):
             add(n, "signature buffer too small", int(m[m.lastindex]), sizes.ML_DSA_65["signature"])
-        if lang in ("python", "js", "java", "go", "csharp") and rules.COOKIE.search(line):
+        if lang in ("python", "js", "java", "go", "csharp") and (rules.COOKIE.search(line) or (m := rules.SETS_COOKIE.search(line)) and rules.COOKIE.search(one_call(lines, n, m.start()))):
             add(n, "signed token in a cookie (browsers stop at 4,096 bytes)", 4096, sizes.need("token"))
         if lang == "config":
             for pattern, what in [(p, "request header limit") for p in rules.HEADER_LIMITS] + [(rules.RESPONSE_BUFFER, "response header buffer")]:

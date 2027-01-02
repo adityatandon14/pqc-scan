@@ -235,6 +235,12 @@ RULES = [
     *(r("json", rf'"algo"\s*:\s*"{name}"', shown, KEYS, needs='"algo"') for name, shown in (("rsa", "RSA"), ("ecdsa", "ECDSA"), ("ed25519", "Ed25519"))),      # cfssl
     r("config", r"^\s*type:\s*['\"]?(RSA|DSA|ECC|Ed25519|rsa|dsa|ecdsa|ed25519)\b", "$1", KEYS, needs=re.compile(r"(?m)^[\s-]*(?:community\.crypto\.)?(?:openssl_privatekey|openssh_keypair):")),      # Ansible
     r("python", r"\bsecp256k1\.P(?:rivate|ublic)Key\(", "secp256k1", SIGNATURE, needs="import secp256k1"),
+    # A cipher name kept in a constant, keys taken from a certificate or a file, and names imported as a whole
+    r("java", r"\"(RSA)/(?:ECB|None|NONE)/\w", "$1", SECRECY), r("csharp", r"\.GetRSAP(?:rivate|ublic)Key\(", "RSA", KEYS), r("csharp", r"\.GetECDsaP(?:rivate|ublic)Key\(", "ECDSA", SIGNATURE), r("csharp", r"\.GetECDiffieHellmanP(?:rivate|ublic)Key\(", "ECDH", SECRECY),
+    r("go", r"\bed25519\.(?:NewKeyFromSeed|VerifyWithOptions)\(", "Ed25519", SIGNATURE), r("go", r"\brsa\.GenerateMultiPrimeKey\(", "RSA", KEYS), r("rust", r"\bSigningKey::(?:random|from_\w+)\(", "secp256k1", SIGNATURE, needs="k256::schnorr"),
+    *(r("js", rf"\bsecp(?:256k1)?\.{call}\(", "secp256k1", job, needs=re.compile(r"\bimport\s*\*\s*as\s+secp(?:256k1)?\s+from\s*['\"]@noble/secp256k1['\"]")) for call, job in (("(?:sign|verify)(?:Async)?", SIGNATURE), ("getSharedSecret", SECRECY))),
+    r("python", r"(?<!class )\b(RSA|ECDSA|Ed25519)Key\(", "$1", KEYS, needs="paramiko"),
+    r("shell config", r"\bssh-keygen\b(?!.*\s-t)(?!.*\s-[a-zA-Z]*[RFHlypYLDKeicMrsk])(?=.*\s-(?:A|f|b|N)\b)", "SSH key", KEYS, needs="ssh-keygen"),      # no type given: newer versions make Ed25519, older ones RSA
     # Already quantum-safe
     r("python java js go csharp rust config shell", r"\b(ML-KEM-?\d*|MLKEM\d+|X25519MLKEM768|mlkem768x25519\S*|sntrup761x25519\S*)\b", "$1", DONE, re.I),
     r("python java js go csharp rust config shell", r"\b(ML-DSA-?\d*|MLDSA\d+|SLH-DSA[-\w]*)\b", "$1", DONE, re.I),
@@ -273,6 +279,11 @@ COLUMNS = [
     (("csharp",), r"\b({name})\s*=\s*table\.Column<[^>]+>\([^\"]*(?:\"[^\"]*\"[^\"]*?)?\bmaxLength\s*:\s*(\d+)"),      # Entity Framework migrations
     (("csharp",), r"\b({name})\s*=\s*table\.Column<[^>]+>\((?!.*maxLength)\s*type\s*:\s*\"(?:n?varchar|varbinary|n?char|character varying|binary)\((\d+)\)"),
     (("js",), r"\b({name})\b\s*:\s*(?:varchar|char|DataTypes\.STRING|Sequelize\.STRING)\(.*?(\d+)"),
+]
+# Django migrations: migrations.AddField(name="signature", field=models.CharField(max_length=128)) and ("signature", models.CharField(max_length=128))
+COLUMNS += [
+    (("python",), r"\b(?:Add|Alter)Field\((?:(?!Field\().)*?(?<!\w)name\s*=\s*['\"]({name})['\"]\s*,\s*field\s*=\s*(?:\w+\.)*(?:Char|Binary)Field\((?:(?!Field\().)*?max_length\s*=\s*(\d+)"),
+    (("python",), r"\(\s*['\"]({name})['\"]\s*,\s*(?:\w+\.)*(?:Char|Binary)Field\((?:(?!Field\().)*?max_length\s*=\s*(\d+)"),
 ]
 # Input checks that turn away anything longer: pydantic, zod and Mongoose
 INPUT_LIMITS = [
@@ -320,6 +331,12 @@ REVERSED_CHECKS["csharp"] = REVERSED_CHECKS["java"]
 # r, s = sig[:32], sig[32:64]: takes an old signature apart into its two halves
 _SIG = r"\b(?:\w+\.)*(?:\w*signature|\w*_sig|sig)(?:_?bytes)?"
 HALVES = {"rust": _SIG + r"(?:\[\s*32\s*\.\.|\.split_at\(\s*32\s*\))", "python": _SIG + r"\[\s*32\s*:", "go": _SIG + r"\[\s*32\s*:", "js": _SIG + r"\.(?:slice|subarray|substring)\(\s*32\b"}
+# The same in a signature written as hex, where each half is 64 characters: signature.slice(64, 128), or (66, 130) after an 0x
+_HEX_ENDS = r"\(\s*(?:64\s*,\s*128|66\s*,\s*130)\s*\)"
+HALVES["js"] += "|" + _SIG + r"\.(?:slice|substring)" + _HEX_ENDS
+HALVES["python"] += "|" + _SIG + r"\[\s*(?:64\s*:\s*128|66\s*:\s*130)\s*\]"
+HALVES["go"] += "|" + _SIG + r"\[\s*(?:64\s*:\s*128|66\s*:\s*130)\s*\]"
+HALVES["java"] = r"\bcopyOfRange\(\s*" + _SIG + r"\s*,\s*32\b|" + _SIG + r"\.substring" + _HEX_ENDS
 # sig, msg = data[:64], data[64:]: takes an old signature off the front of a message
 _TAKEN = r"(?<![\w.])((?:\w*signature|\w*_sig|sig)(?:_?bytes)?)\b\s*(?:,\s*\w+\s*)*"
 CUT_OUT = {"python": _TAKEN + r"=\s*[\w.]+\[\s*(?:0\s*)?:\s*(64)\s*\]", "go": _TAKEN + r":?=\s*[\w.]+\[\s*(?:0\s*)?:\s*(64)\s*\]", "js": _TAKEN + r"=\s*[\w.]+\.(?:slice|subarray)\(\s*0\s*,\s*(64)\s*\)"}
@@ -338,4 +355,6 @@ FIXED_PATTERN = re.compile(r"\[((?:0-9|a-f|A-F|a-z|A-Z|\\?[-+/_=]|\\w|\\d)+)\]\{
 RESPONSE_BUFFER = re.compile(r"^\s*(?:proxy|fastcgi|uwsgi|scgi|grpc)_buffer_size\s+(\d+)([km]?)\s*;", re.I)
 HEADER_LIMITS = [r"\blarge_client_header_buffers\s+\d+\s+(\d+)([km]?)", r"max-http-(?:request-)?header-size\s*[:=]\s*['\"]?(\d+)\s*([km]?)", r"^\s*LimitRequestFieldSize\s+(\d+)()", r"maxHttpHeaderSize\s*=\s*\"(\d+)([km]?)\"", r"^\s*buffer-size\s*=\s*(\d+)()\s*$"]
 HEADER_LIMITS_IN_CODE = {"js": r"\bmaxHeaderSize\s*:\s*(\d+)\b(?!\s*[*<])", "go": r"\bMaxHeaderBytes\s*[:=]\s*(\d+)\b(?!\s*[*<])"}
-COOKIE = re.compile(r"(?:\bnew Cookie|Cookies\.Append|set_cookie|setCookie|res\.cookie|cookies\(?\)?\.set)\(.*\b(?:\w*jwt\w*|(?:access|id|auth|session)_?token)\b", re.I)
+_SETS_COOKIE = r"(?:\bnew Cookie|Cookies\.Append|set_cookie|setCookie|res\.cookie|cookies\(?\)?\.set)\("
+SETS_COOKIE = re.compile(_SETS_COOKIE, re.I)
+COOKIE = re.compile(_SETS_COOKIE + r".*\b(?:\w*jwt\w*|(?:access|id|auth|session)_?token)\b", re.I)
