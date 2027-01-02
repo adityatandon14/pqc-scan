@@ -319,6 +319,16 @@ RULES = [
     # Certificates and keys made in scripts
     r("shell config", r"\bacme\.sh\b.*\s(?:--keylength|-k)[\s=]+['\"]?(ec)-\d+", "$1", KEYS), r("shell config", r"\bacme\.sh\b.*\s(?:--keylength|-k)[\s=]+['\"]?\d{4}\b", "RSA", KEYS), r("shell config", r"\blego\b.*\s(?:--key-type|-k)[\s=]+['\"]?(rsa|ec)\d+\b", "$1", KEYS), r("shell config", r"\bopenssl\s+x509\b.*\s-CAkey\s", "certificate signature, type not in the code", SIGNATURE, needs="-CAkey"),
     r("shell config", r"\baws\s+ec2\s+create-key-pair\b.*\s--key-type[\s=]+(rsa|ed25519)\b", "$1", KEYS), r("shell config", r"\baws\s+ec2\s+create-key-pair\b(?!.*--key-type)", "RSA", KEYS),
+    # Java: a key taken from a certificate or a key store, and encrypted tokens. Encrypted tokens can be recorded today.
+    r("java", r"(?<![A-Z]\d{3}\()\((RSA|EC|DSA|Ed(?:EC)?|DH)(?:Public|Private)Key\)\s*[^;]*\b(?:getPublicKey\(\)|getPrivateKey\(|getKey\(|getPrivateKeyEntry\()", "$1", KEYS, needs="Key)"), r("java", r"\b(?:\.publicKey|getPublicKey(?:\(\))?|getKey\([^()]*\)|\.privateKey)\s*(?:as\??\s+|\.asInstanceOf\[)(RSA|EC|DSA|DH)(?:Public|Private)Key\b", "$1", KEYS),
+    r("java", r"\bNimbus(?:Reactive)?JwtDecoder\.withPublicKey\(", "RSA", SIGNATURE), r("java", r"\bRsaKeyConverters\.(?:pkcs8|x509)\(", "RSA", KEYS),
+    r("java", r"\bJWEAlgorithm\.(RSA_OAEP(?:_\d+)?|RSA1_5|ECDH_(?:ES|1PU)(?:_A\d+KW)?)\b", "$1", SECRECY), r("java", r"\bKeyManagementAlgorithmIdentifiers\.(RSA_OAEP(?:_\d+)?|RSA1_5|ECDH_ES(?:_A\d+KW)?)\b", "$1", SECRECY),
+    r("java", r"\bsetNamedGroups\((?!.*MLKEM)[^;]*?\"(x25519|x448|secp\d+r1|ffdhe\d+)\"", "$1", SECRECY, re.I),
+    r("go", r"\b(?:jose|jwa)\.(RSA_OAEP(?:_\d+)?|RSA1_5|ECDH_ES(?:_A\d+KW)?)\b", "$1", SECRECY, needs=re.compile(r"\bjose\b|/jwa\"")),
+    r("config", r"^\s*ssl[_-]ecdh[_-]curve:\s*['\"]?(?!auto\b)([\w:,-]+)", "$1", SECRECY), r("python", r"\b(?:signature_algorithm|sign_algorithm|sig_algo)\s*=\s*['\"](rsa|ecdsa|dsa)-sha\d+['\"]", "$1", SIGNATURE),
+    r("csharp", r"\bnew\s+Create(Rsa|Ec)KeyOptions\(", "$1", KEYS, needs="KeyOptions("),
+    r("rust", r"\bage::x25519::Identity::generate\(", "X25519", SECRECY), r("rust", r"\bsecp\w*\.generate_keypair\(", "secp256k1", SIGNATURE, needs="secp256k1"),
+    r("shell", r"\beasyrsa\b(?!.*--use-algo[= ]ed)(?!.*--use-algo[= ]ec).*\s(?:build-ca|gen-req|build-(?:server|client|serverClient)-full)\b", "RSA", KEYS), r("config", r"^\s*key_?type:\s*['\"]?(rsa|ec)-?\d{3,4}\b", "$1", KEYS, re.I),
 ]
 
 # Names that can be imported under another one: from ...asymmetric import rsa as _rsa. The group around the whole import is what to look in.

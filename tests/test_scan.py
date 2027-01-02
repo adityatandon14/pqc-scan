@@ -1207,3 +1207,28 @@ def test_limits_in_more_libraries(tmp_path, name, code, has): assert [b.has for 
     ("a.py", "name = fields.Str(validate=validate.Length(max=128))"), ("a.js", "body('name').isLength({ max: 132 }); use(signature)"), ("A.java", "byte[] key = Arrays.copyOfRange(d, 0, 64);"), ("A.kt", 'val signatureName = varchar("name", 128)'), ("a.cs", "Span<byte> signal = stackalloc byte[64];"),
 ])
 def test_counts_and_other_fields_are_not_limits(tmp_path, name, code): assert put(tmp_path, name, code)["breaks"] == []
+
+
+@pytest.mark.parametrize("name, code, algorithm, job", [
+    ("A.java", "RSAPublicKey k = (RSAPublicKey) cert.getPublicKey();", "RSA", "keys"), ("A.java", 'ECPrivateKey k = (ECPrivateKey) store.getKey("a", pw);', "elliptic curve", "keys"), ("A.kt", "val k = cert.publicKey as RSAPublicKey", "RSA", "keys"),
+    ("A.kt", "val k = (store.getKey(a, p) as ECPrivateKey)", "elliptic curve", "keys"), ("A.scala", "val k = cert.getPublicKey.asInstanceOf[RSAPublicKey]", "RSA", "keys"), ("A.java", "RSAPrivateKey k = RsaKeyConverters.pkcs8().convert(in);", "RSA", "keys"),
+    ("A.java", "JwtDecoder d = NimbusJwtDecoder.withPublicKey(key).build();", "RSA", "signature"), ("A.java", "new JWEHeader(JWEAlgorithm.RSA_OAEP_256, EncryptionMethod.A256GCM);", "RSA_OAEP_256", "secrecy"),
+    ("A.java", "new JWEHeader.Builder(JWEAlgorithm.ECDH_ES_A256KW, EncryptionMethod.A256GCM);", "ECDH_ES_A256KW", "secrecy"), ("A.java", "jwe.setAlgorithmHeaderValue(KeyManagementAlgorithmIdentifiers.RSA_OAEP_256);", "RSA_OAEP_256", "secrecy"),
+    ("A.java", 'p.setNamedGroups(new String[]{"x25519", "secp256r1"});', "x25519", "secrecy"), ("a.go", 'import "github.com/go-jose/go-jose/v4"\nvar r = jose.Recipient{Algorithm: jose.RSA_OAEP, Key: k}', "RSA_OAEP", "secrecy"),
+    ("a.go", 'import "github.com/lestrrat-go/jwx/v2/jwa"\nvar o = jwt.WithKey(jwa.ECDH_ES, k)', "ECDH_ES", "secrecy"), ("values.yaml", 'config:\n  ssl-ecdh-curve: "X25519:prime256v1"', "X25519:prime256v1", "secrecy"),
+    ("a.yaml", "ssl_ecdh_curve: X25519", "X25519", "secrecy"), ("a.yaml", "keyType: rsa4096", "RSA", "keys"), ("a.py", "XMLSigner(signature_algorithm='rsa-sha256')", "RSA", "signature"), ("a.cs", 'new CreateRsaKeyOptions("a")', "RSA", "keys"),
+    ("a.cs", 'new CreateEcKeyOptions("a")', "elliptic curve", "keys"), ("a.rs", "let i = age::x25519::Identity::generate();", "X25519", "secrecy"), ("a.rs", "use secp256k1::Secp256k1;\nlet (s, p) = secp.generate_keypair(&mut rng);", "secp256k1", "signature"),
+    ("a.sh", "./easyrsa build-ca nopass", "RSA", "keys"),
+])
+def test_java_keys_and_encrypted_tokens_and_more_settings(tmp_path, name, code, algorithm, job): assert (algorithm, job) in found(put(tmp_path, name, code))
+
+
+@pytest.mark.parametrize("name, code", [
+    ("A.java", "SecretKey k = (SecretKey) store.getKey(alias, pw);"), ("A.java", "import java.security.interfaces.RSAPublicKey;"), ("A.java", "String k = (String) map.getKey();"), ("A.java", "JWEAlgorithm a = JWEAlgorithm.DIR;"), ("A.java", "use(JWEAlgorithm.A256KW);"),
+    ("A.java", "NimbusJwtDecoder.withSecretKey(k).build();"), ("A.kt", "val k = x.publicKey as String"), ("a.yaml", "ssl-ecdh-curve: auto"), ("a.py", "f(signature_algorithm='hmac-sha256')"), ("a.sh", "./easyrsa init-pki"), ("a.rs", "let k = kem.generate_keypair(&mut rng);"), ("a.go", "var a = other.RSA_OAEP"),
+])
+def test_other_keys_and_settings_are_left_alone(tmp_path, name, code): assert found(put(tmp_path, name, code)) == []
+
+
+def test_a_java_token_check_with_a_key_from_a_certificate_counts_once(tmp_path):
+    assert found(put(tmp_path, "A.java", "Algorithm a = Algorithm.RSA256((RSAPublicKey) jwk.getPublicKey(), null);")) == [("RSA256", "signature")]
