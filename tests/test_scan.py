@@ -1160,3 +1160,35 @@ def test_settings_that_name_an_algorithm(tmp_path, name, code, algorithms): asse
     ("a.go", 'import "example.com/crypto"\nk := crypto.GenerateKeyPair(crypto.Ed25519, -1)'), ("a.ts", "verify({ supportedAlgorithmIDs: [-70] });"),
 ])
 def test_settings_that_name_something_else(tmp_path, name, code): assert found(put(tmp_path, name, code)) == []
+
+
+@pytest.mark.parametrize("name, code, algorithms", [
+    ("ipsec.conf", "conn a\n    ike=aes256-sha256-modp2048!\n    esp=aes256-sha256-ecp256!", ["modp2048", "ecp256"]), ("swanctl.conf", "a {\n  proposals = aes256-sha256-x25519\n}", ["x25519"]), ("swanctl.conf", "a {\n  proposals = aes256gcm16-prfsha384-ecp384bp\n}", ["ecp384bp"]),
+    ("client.ovpn", "client\ntls-groups X25519:secp256r1", ["X25519:secp256r1"]), ("server.conf", "ecdh-curve secp384r1", ["secp384r1"]), ("server.conf", "dh dh2048.pem", ["Diffie-Hellman"]),
+    ("server.conf", "tls-cipher TLS-ECDHE-RSA-WITH-AES-256-GCM-SHA384", ["TLS-ECDHE-RSA-WITH-AES-256-GCM-SHA384"]), ("openssl.cnf", "[tls]\nGroups = X25519:P-256", ["X25519:P-256"]), ("a.yaml", "ssh:\n  kex: [curve25519-sha256]", ["curve25519-sha256"]),
+])
+def test_vpn_and_tls_settings(tmp_path, name, code, algorithms): assert found(put(tmp_path, name, code)) == [(a, "secrecy") for a in algorithms]
+
+
+@pytest.mark.parametrize("name, code, algorithm", [
+    ("a.go", 'import "github.com/btcsuite/btcd/btcec/v2"\nk, err := btcec.NewPrivateKey()', "secp256k1"), ("a.go", 'import "github.com/btcsuite/btcd/btcec/v2/schnorr"\ns, err := schnorr.Sign(k, h)', "secp256k1"),
+    ("a.go", 'import "github.com/cloudflare/circl/sign/ed448"\ned448.GenerateKey(rand.Reader)', "Ed448"), ("a.go", 'import "github.com/cloudflare/circl/dh/x448"\nx448.Shared(&a, &b, &c)', "X448"), ("a.go", 'import "aidanwoods.dev/go-paseto"\nk := paseto.NewV4AsymmetricSecretKey()', "Ed25519"),
+    ("a.go", 'import "github.com/emersion/go-msgauth/dkim"\ndkim.Sign(w, r, o)', "RSA or Ed25519"), ("a.py", "import dkim\ns = dkim.sign(m, a, b, k)", "RSA or Ed25519"), ("a.py", "from solders.keypair import Keypair\nk = Keypair()", "Ed25519"),
+    ("a.js", "const { V4 } = require('paseto');\nawait V4.sign(p, k)", "Ed25519"), ("a.js", "import { Ed25519Keypair } from '@mysten/sui/keypairs/ed25519';\nconst k = new Ed25519Keypair()", "Ed25519"), ("a.js", "const k = ECPair.makeRandom()", "secp256k1"),
+    ("a.js", "const acme = require('acme-client');\nawait acme.crypto.createPrivateRsaKey()", "RSA"), ("a.rs", "use crypto_box::{SalsaBox, SecretKey};\nlet b = SalsaBox::new(&p, &s);", "X25519"), ("a.rs", "use p256::ecdh;\nlet s = ecdh::diffie_hellman(a, b);", "ECDH"),
+    ("a.rs", "use k256::{PublicKey, ecdh::EphemeralSecret};\nlet s = EphemeralSecret::random(&mut r);", "ECDH"), ("a.rs", "use libp2p::identity;\nlet k = identity::Keypair::generate_ed25519();", "Ed25519"), ("a.rs", "use solana_sdk::signature::Keypair;\nlet k = Keypair::new();", "Ed25519"),
+    ("a.sh", "acme.sh --issue -d a.com --keylength ec-256", "elliptic curve"), ("a.sh", "acme.sh --issue -d a.com --keylength 4096", "RSA"), ("a.sh", "lego --key-type ec256 --domains a.com run", "elliptic curve"), ("a.sh", "aws ec2 create-key-pair --key-name k --key-type ed25519", "Ed25519"),
+    ("a.sh", "aws ec2 create-key-pair --key-name k", "RSA"), ("a.sh", "openssl x509 -req -in r.csr -CA ca.pem -CAkey ca.key -out c.pem", "certificate signature, type not in the code"),
+])
+def test_more_libraries_and_commands(tmp_path, name, code, algorithm): assert [a for a, _ in found(put(tmp_path, name, code))] == [algorithm]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("ipsec.conf", "    ike=aes256-sha384-x25519-ke1_mlkem768"), ("ipsec.conf", "    esp=aes256gcm16"), ("ipsec.conf", "#    ike=aes256-sha256-modp2048"), ("a.conf", "proposals = 5"), ("a.conf", "groups = admin,users"), ("server.conf", "dh none"),
+    ("server.conf", "tls-cipher TLS-AES-256-GCM-SHA384"), ("a.py", "Keypair = namedtuple('K', 'a b')\nk = Keypair(1, 2)"), ("a.go", 'import "example.com/schnorr2"\nschnorr.Sign(k)'), ("a.js", "V4.sign(p, k)"),
+    ("a.js", "new Ed25519Keypair()"), ("a.rs", "use p256::ecdh;\nfn diffie_hellman(a: A) {}"), ("a.rs", "let k = Keypair::new();"), ("a.sh", "openssl x509 -in c.pem -noout -text"), ("a.sh", "aws ec2 describe-key-pairs"),
+])
+def test_names_that_only_look_like_those(tmp_path, name, code): assert found(put(tmp_path, name, code)) == []
+
+
+def test_a_vpn_that_already_uses_the_new_key_exchange(tmp_path): assert found(put(tmp_path, "server.conf", "tls-groups X25519MLKEM768")) == [("X25519MLKEM768", "done")]

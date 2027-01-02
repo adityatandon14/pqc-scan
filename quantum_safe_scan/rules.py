@@ -12,7 +12,7 @@ from dataclasses import dataclass
 SECRECY, SIGNATURE, KEYS, DONE = "secrecy", "signature", "keys", "done"
 CODE = {".py": "python", ".ipynb": "python", ".java": "java", ".kt": "java", ".kts": "java", ".gradle": "java", ".groovy": "java", ".scala": "java", ".js": "js", ".mjs": "js", ".cjs": "js", ".jsx": "js", ".ts": "js", ".mts": "js", ".cts": "js", ".tsx": "js", ".go": "go", ".cs": "csharp", ".razor": "csharp", ".cshtml": "csharp", ".rs": "rust"}
 CONFIG = {".conf": "config", ".cnf": "config", ".yml": "config", ".yaml": "config", ".tf": "config", ".properties": "config", ".toml": "config", ".ini": "config", ".xml": "config",
-          ".cfg": "config", ".nginx": "config", ".vhost": "config", ".hcl": "config", ".tfvars": "config", ".tpl": "config"}
+          ".cfg": "config", ".ovpn": "config", ".nginx": "config", ".vhost": "config", ".hcl": "config", ".tfvars": "config", ".tpl": "config"}
 OTHER = {".sql": "sql", ".prisma": "prisma", ".json": "json", ".jsonc": "json", ".json5": "json", ".mk": "shell", ".p8": "pem", ".csr": "pem", ".pub": "pem", ".pem": "pem", ".crt": "pem", ".key": "pem", ".cer": "pem", ".sh": "shell", ".bash": "shell", ".zsh": "shell", ".dockerfile": "shell"}
 # Code it can't read yet. The report says so, because "0 uses" would look like good news.
 UNSUPPORTED = {".rb": "Ruby", ".php": "PHP", ".swift": "Swift", ".m": "Objective-C", ".c": "C or C++", ".cc": "C or C++", ".cpp": "C or C++", ".cxx": "C or C++", ".h": "C or C++", ".hpp": "C or C++",
@@ -70,7 +70,7 @@ RULES = [
     r("python", r"(?<![\w.])OAEP\(", "RSA", SECRECY, needs="hazmat.primitives.asymmetric"), r("python", r"(?<![\w.])(?:PSS|PKCS1v15)\(", "RSA", SIGNATURE, needs="hazmat.primitives.asymmetric"),
     r("python", r"(?<![\w.])generate_private_key\(", "RSA or elliptic curve", KEYS, needs="hazmat.primitives.asymmetric"),
     # SSH spells its key exchange out in plain text, which also catches hand-written Diffie-Hellman
-    r("python java js go csharp rust config", r"['\"\s,](diffie-hellman-group[\w-]+|ecdh-sha2-nistp\d+|curve25519-sha256(?:@libssh\.org)?)['\"\s,]", "$1", SECRECY),
+    r("python java js go csharp rust config", r"['\"\s,\[](diffie-hellman-group[\w-]+|ecdh-sha2-nistp\d+|curve25519-sha256(?:@libssh\.org)?)['\"\s,\]]", "$1", SECRECY),
     r("python", r"(?<![\w.])rsa\.encrypt\(|(?<![\w.])rsa\.decrypt\(", "RSA", SECRECY, needs=IMPORTS_RSA), r("python", r"(?<![\w.])rsa\.(?:sign|verify)\(", "RSA", SIGNATURE, needs=IMPORTS_RSA),
     r("python", r"\bALGORITHMS\.(RS256|RS384|RS512|ES256|ES384|ES512)\b", "$1 token", SIGNATURE), r("python", r"\bALGORITHMS\.(RSA_OAEP(?:_256)?|RSA1_5|ECDH_ES\w*)\b", "$1", SECRECY),      # python-jose
     r("python", r"\bcrypto\.TYPE_(RSA|DSA)\b", "$1", KEYS), r("python", r"\b(?:JsonWebKey|JWK)\.generate(?:_key)?\((?:kty\s*=\s*)?['\"](RSA|EC|OKP)['\"]", "$1", KEYS),      # pyOpenSSL, Authlib, jwcrypto
@@ -306,6 +306,19 @@ RULES = [
     r("python java js go csharp rust config shell", r"\b(ML-KEM-?\d*|MLKEM\d+|X25519MLKEM768|mlkem768x25519\S*|sntrup761x25519\S*)\b", "$1", DONE, re.I),
     r("python", r"\b(MLKEM\d+|MLDSA\d+)P(?:rivate|ublic)Key\.(?:generate|from_\w+)\(", "$1", DONE),
     r("python java js go csharp rust config shell", r"\b(ML-DSA-?\d*|MLDSA\d+|SLH-DSA[-\w]*)\b", "$1", DONE, re.I),
+    # VPNs. The traffic can be recorded today, so the key exchange comes first: strongSwan (ike=aes256-sha256-modp2048) and OpenVPN
+    r("config", r"^\s*(?:ike|esp|ah|proposals|esp_proposals|ah_proposals)\s*=(?!.*(?:mlkem|kyber))[^#]*?-(modp\d+(?:s\d+)?|ecp\d+(?:bp)?|curve25519|curve448|x25519|x448)\b", "$1", SECRECY), r("config", r"^\s*ecdh-curve\s+(\w+)", "$1", SECRECY), r("config", r"^\s*tls-groups\s+([\w:.-]+)", "$1", SECRECY),
+    r("config", r"^\s*tls-cipher\s+['\"]?(TLS-(?:EC)?DHE-[\w:-]+)", "$1", SECRECY), r("config", r"^\s*dh\s+['\"]?[^\s;]+\.pem\b", "Diffie-Hellman", SECRECY), r("config", r"^\s*(?:Groups|Curves)\s*=\s*((?:[\w*?-]+[:/])*(?:X25519|X448|P-\d{3}|secp\d+r1|prime256v1|ffdhe\d+)\b[\w:/*?-]*)", "$1", SECRECY),
+    # Blockchain, VPN and email libraries
+    r("go", r"\bbtcec\.(?:NewPrivateKey|PrivKeyFromBytes|ParsePubKey)\(", "secp256k1", SIGNATURE, needs="btcsuite/btcd"), r("go", r"\bschnorr\.Sign\(", "secp256k1", SIGNATURE, needs="/schnorr\""), r("go", r"\b(?:ed448)\.(?:GenerateKey|Sign|Verify|NewKeyFromSeed)\(", "Ed448", SIGNATURE, needs="circl/sign/ed448"), r("go", r"\bx448\.(?:KeyGen|Shared)\(", "X448", SECRECY, needs="circl/dh/x448"),
+    r("go", r"\bdkim\.(?:Sign|NewSigner)\(", "RSA or Ed25519", SIGNATURE, needs="go-msgauth/dkim"), r("python", r"\bdkim\.(?:sign|arc_sign|DKIM)\(", "RSA or Ed25519", SIGNATURE, needs=re.compile(r"(?m)^\s*import\s+dkim\b")), r("python", r"(?<![\w.])Keypair(?:\.from_\w+)?\(", "Ed25519", SIGNATURE, needs="solders.keypair"),
+    r("go", r"\bpaseto\.NewV[24]AsymmetricSecretKey\w*\(|\bpaseto\.NewV2\(\)\.(?:Sign|Verify)\(", "Ed25519", SIGNATURE, needs="paseto"), r("js", r"(?<![\w.])V[24]\.(?:sign|verify)\(", "Ed25519", SIGNATURE, needs=re.compile(r"['\"]paseto['\"]")),
+    r("js", r"(?<![\w$])(Ed25519|Secp256k1|Secp256r1)Keypair(?:\.\w+)?\(", "$1", SIGNATURE, needs="@mysten/sui"), r("js", r"\bECPair\.(?:makeRandom|fromPrivateKey|fromWIF)\(", "secp256k1", SIGNATURE), r("js", r"\bcreatePrivateRsaKey\(", "RSA", KEYS, needs="acme-client"), r("js", r"\bcreatePrivateEcdsaKey\(", "ECDSA", KEYS, needs="acme-client"),
+    r("rust", r"\b(?:Salsa|ChaCha)Box::new\(", "X25519", SECRECY, needs="crypto_box"), r("rust", r"(?<!fn )(?<![\w.])(?:ecdh::)?diffie_hellman\(", "ECDH", SECRECY, needs=re.compile(r"\buse\s+(?:elliptic_curve|k256|p256|p384|p521)::(?:\{[^;]*)?\becdh\b")), r("rust", r"\bEphemeralSecret::random\w*\(", "ECDH", SECRECY, needs=re.compile(r"\buse\s+(?:k256|p256|p384|p521)::\{[^;]*\becdh::")),
+    r("rust", r"\bKeypair::generate_(ed25519|secp256k1|ecdsa)\(", "$1", SIGNATURE, needs="libp2p"), r("rust", r"\bKeypair::(?:new|from_bytes|from_base58_string)\(", "Ed25519", SIGNATURE, needs=re.compile(r"\bsolana_(?:sdk|keypair)\b")), r("rust", r"\bKeyType::(Rsa|ECDSA|ECDH|Ed25519)\w*\b", "$1", KEYS, needs="pgp::"),
+    # Certificates and keys made in scripts
+    r("shell config", r"\bacme\.sh\b.*\s(?:--keylength|-k)[\s=]+['\"]?(ec)-\d+", "$1", KEYS), r("shell config", r"\bacme\.sh\b.*\s(?:--keylength|-k)[\s=]+['\"]?\d{4}\b", "RSA", KEYS), r("shell config", r"\blego\b.*\s(?:--key-type|-k)[\s=]+['\"]?(rsa|ec)\d+\b", "$1", KEYS), r("shell config", r"\bopenssl\s+x509\b.*\s-CAkey\s", "certificate signature, type not in the code", SIGNATURE, needs="-CAkey"),
+    r("shell config", r"\baws\s+ec2\s+create-key-pair\b.*\s--key-type[\s=]+(rsa|ed25519)\b", "$1", KEYS), r("shell config", r"\baws\s+ec2\s+create-key-pair\b(?!.*--key-type)", "RSA", KEYS),
 ]
 
 # Names that can be imported under another one: from ...asymmetric import rsa as _rsa. The group around the whole import is what to look in.
