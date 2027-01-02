@@ -283,6 +283,9 @@ RULES = [
     r("rust", r"(?<!fn )\bgenerate_simple_self_signed\(", "elliptic curve", KEYS, needs="rcgen"), r("rust", r"\bSecretKey::generate\(", "X25519", SECRECY, needs="crypto_box"),
     r("python", r"\.gen_key_input\(.*\bkey_type\s*=\s*['\"](RSA|DSA|ECDSA|EDDSA)['\"]", "$1", KEYS, needs="gnupg"), r("python", r"\bPGPKey\.new\(", "OpenPGP", KEYS, needs="pgpy"),
     r("java", r"\b(Rsa|Ec)JwkGenerator\.generateJwk\(", "$1", KEYS, needs="jose4j"), r("java", r"\bAlgorithmIdentifiers\.(RSA|ECDSA)_(?:PSS_)?USING_\w+", "$1", SIGNATURE, needs="jose4j"), r("java", r"\bnew\s+(RSA|EC)Key\.Builder\(", "$1", KEYS, needs="nimbusds"),
+    # Authlib and joserfc
+    r("python", r"(?<![\w.])(RSA|EC)Key\.(?:generate_key|import_key)\(", "$1", KEYS, needs=re.compile(r"(?m)^\s*(?:from|import)\s+(?:joserfc|authlib\.jose)\b")),
+    r("python", r"(?<![\w.])OKPKey\.generate_key\(\s*(?:crv\s*=\s*)?['\"](Ed25519|Ed448|X25519|X448)['\"]", "$1", KEYS, needs=re.compile(r"(?m)^\s*(?:from|import)\s+(?:joserfc|authlib\.jose)\b")),
     # A key read from a file or a setting. The code doesn't say which kind it is, but all of these are public-key keys
     r("python", r"(?<!def )(?<!\w)load_(?:pem|der|ssh)_(?:private|public)_key\(", ANY_KEY, KEYS, needs="cryptography"), r("go", r"\bx509\.Parse(?:PKCS8PrivateKey|PKIXPublicKey)\(", ANY_KEY, KEYS),
     r("js", r"\b\w*[cC]rypto\w*\.create(?:Private|Public)Key\(", ANY_KEY, KEYS, needs=NODE_CRYPTO), *(r("js", _CALLED + name + r"\(", ANY_KEY, KEYS, needs=from_node(name)) for name in ("createPrivateKey", "createPublicKey")),
@@ -297,8 +300,19 @@ RULES = [
 ]
 
 # Names that can be imported under another one: from ...asymmetric import rsa as _rsa. The group around the whole import is what to look in.
-RENAMED = {"python": (re.compile(r"(?m)^[ \t]*from\s+(?:cryptography\.hazmat\.primitives\.asymmetric|Crypto(?:dome)?\.\w+)[\w.]*\s+import\s+(\([^)]*\)|[^\n]*)|^[ \t]*import[ \t]+([^\n]*\brsa[ \t]+as[ \t]+\w+)"), re.compile(r"\b(\w+)\s+as\s+(\w+)")),
-           "js": (re.compile(r"\bimport\s*(\{[^{}]*\})\s*from\s*['\"]@noble/"), re.compile(r"\b(\w+)\s+as\s+(\w+)"))}
+RENAMED = {"python": (re.compile(r"(?m)^[ \t]*from\s+(?:cryptography\.hazmat\.primitives\.asymmetric|Crypto(?:dome)?\.\w+|nacl\.\w+|ecdsa|authlib\.jose|joserfc\.jwk)[\w.]*\s+import\s+(\([^)]*\)|[^\n]*)|^[ \t]*import[ \t]+([^\n]*\brsa[ \t]+as[ \t]+\w+)"), re.compile(r"\b(\w+)\s+as\s+(\w+)")),
+           "js": (re.compile(r"\bimport\s*(\{[^{}]*\})\s*from\s*['\"](?:@noble/|(?:node:)?crypto['\"])|(\{[^{}]*\})\s*=\s*require\(\s*['\"](?:node:)?crypto['\"]"), re.compile(r"\b(\w+)(?:\s+as\s+|\s*:\s*)(\w+)"))}
+# Rust: use p256::{ecdsa::SigningKey as P256Key}. Each one stands for its full path, because several libraries have a SigningKey.
+RUST_USE = re.compile(r"(?m)^[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)?use\s+((?:::)?(?:ed25519_dalek|x25519_dalek|p256|p384|p521|k256|rsa|ring|aws_lc_rs|openssl|secp256k1)::[^;]*\bas\b[^;]*);")
+def rust_renamed(text: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for m in RUST_USE.finditer(text):
+        path, outer = "", []
+        for name, new, mark in re.findall(r"([\w:*]*)(?:\s+as\s+(\w+))?\s*([{},]?)", m[1]):
+            if new and new != "_": out[new] = (path + name).lstrip(":")
+            if mark == "{": outer.append(path); path += name
+            elif mark == "}" and outer: path = outer.pop()
+    return out
 
 # Go puts the new name first: gorsa "crypto/rsa". The name to use in the rules is the package's own.
 GO_RENAMED = re.compile(r"(?m)^[ \t]*(?:import[ \t]+)?([A-Za-z]\w*)[ \t]+\"(?:crypto/(?P<std>rsa|ecdsa|ed25519|ecdh|tls|x509)|golang\.org/x/crypto/(?:nacl/)?(?P<x>ed25519|curve25519|box|sign|openpgp)|github\.com/(?:golang-jwt|dgrijalva)/(?P<jwt>jwt)(?:/v\d+)?|github\.com/ethereum/go-ethereum/(?P<eth>crypto))\"")
@@ -333,6 +347,8 @@ COLUMNS = [
     (("csharp",), r"\b({name})\s*=\s*table\.Column<[^>]+>\((?!.*maxLength)\s*type\s*:\s*\"(?:n?varchar|varbinary|n?char|character varying|binary)\((\d+)\)"),
     (("js",), r"\b({name})\b\s*:\s*(?:varchar|char|DataTypes\.STRING|Sequelize\.STRING)\(.*?(\d+)"),
 ]
+# MySQL's TINYTEXT and TINYBLOB hold 255 bytes, though no number says so
+TINY = re.compile(r"[\"`\[]?\b(?P<name>\w+)\b[\"`\]]?\s+TINY(?P<type>TEXT|BLOB)\b", re.I)
 # Django migrations: migrations.AddField(name="signature", field=models.CharField(max_length=128)) and ("signature", models.CharField(max_length=128))
 COLUMNS += [
     (("python",), r"\b(?:Add|Alter)Field\((?:(?!Field\().)*?(?<!\w)name\s*=\s*['\"]({name})['\"]\s*,\s*field\s*=\s*(?:\w+\.)*(?:Char|Binary)Field\((?:(?!Field\().)*?max_length\s*=\s*(\d+)"),
@@ -363,6 +379,8 @@ ANNOTATED = re.compile(rf"@(?P<by>Column|Size|Length|MaxLength)(?P<args>{_ARGS})
 ATTRIBUTE = re.compile(r"\[(?:[\w., ()\"=]*,\s*)?(?:MaxLength|StringLength|Length)\((?:\d+,\s*)?(?P<size>\d+)[^\]]*\](?:\s*\[[^\]]*\])*\s*public\s+(?:required\s+|virtual\s+)*(?P<type>string|byte\[\])\??\s+(?P<name>\w+)")      # C#: [MaxLength(128)] public string Signature
 # Entity Framework: .Property(x => x.Signature).IsRequired().HasMaxLength(128)
 FLUENT = re.compile(r"\.Property(?:<(?P<type>[^>]+)>)?\(\s*(?:\w+\s*=>\s*\w+\.|\")(?P<name>\w+)\"?\s*\)(?:(?!\.Property\b)[^;]){0,300}?\.(?:HasMaxLength\(\s*|HasColumnType\(\s*\"(?:n?varchar|varbinary|n?char|binary)\()(?P<size>\d+)")
+# NestJS: @MaxLength(128), or @Length(64, 128) with the smallest first. @Length(64) alone sets no upper limit.
+ANNOTATED_PLAIN = {"MaxLength": re.compile(r"\(\s*(\d+)"), "Length": re.compile(r"\(\s*\d+\s*,\s*(\d+)")}
 ANNOTATED_SIZE = re.compile(r"\b(?:length|max)\s*[:=]\s*['\"]?(\d+)|(?:char|binary)\((\d+)\)", re.I)
 # Words with "sig" in them that aren't signatures: assignments, insights, signals, signers, signup
 NOT_SIG = re.compile(r"assign|design|insig|resign|signal|sigma|signer|sign_?(?:up|in|out|on)|signific|consign|sigint|sigterm|(?:method|function|event)_?sig", re.I)
@@ -374,6 +392,11 @@ LENGTH_CHECKS = {
 }
 LENGTH_CHECKS["rust"] = r"\b(?:\w+\.)*\w*(?:sig|signature)\w*(?:\(\))?\.len\(\)\s*(?:==|!=|<=|>)\s*(64|65|70|71|72|96|128|132|256|384|512)\b"
 LENGTH_CHECKS["csharp"] = LENGTH_CHECKS["java"]      # .Length matches too, because capitals are ignored
+# The same for a public key: if len(public_key) != 32. A list of keys is left out.
+_KEY, _KEY_SIZES = r"(?:\w+\.)*\w*(?:public_?key|pub_?key)(?!s)\w*", r"(32|33|64|65|66|97|130|132|133)\b"
+KEY_CHECKS = {lang: rf"(?<![\w.]){what}\s*(?:===?|!==?|<=|>|(?:not\s+)?in\s*[(\[{{])\s*{_KEY_SIZES}|(?<![\w.]){_KEY_SIZES}\s*(?:===?|!==?|>=|<)\s*{what}" for lang, what in {
+    "python": rf"len\(\s*{_KEY}\s*\)", "go": rf"len\(\s*{_KEY}\s*\)", "js": rf"{_KEY}\.(?:length|byteLength)\b", "java": rf"{_KEY}(?:\(\))?\.length\b(?:\(\))?",
+    "csharp": rf"{_KEY}\.Length\b", "rust": rf"{_KEY}(?:\(\))?\.len\(\)"}.items()}
 # The length kept in a constant: SIGNATURE_LENGTH = 64
 LENGTH_CONSTANT = re.compile(r"(?<![\w.])(\w*(?:sig|signature)_?(?:len|length|size|bytes))\s*(?::\s*\w+\s*)?=\s*(64|96|128|132|256|384|512)\b(?!\s*[*+<.])", re.I)
 # The same checks with the number first: 64 != len(signature)

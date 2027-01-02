@@ -84,7 +84,8 @@ def uses(lines: list[str], lang: str, path: str, test: bool) -> list[Use]:
     active = [rule for rule in rules.RULES if lang in rule.langs and rule.applies(text)]
     renamed = {new: old for imports, pair in [rules.RENAMED[lang]] for m in imports.finditer(text) for old, new in pair.findall(m[m.lastindex]) if not re.match(r"_?generate_(?:rsa|ec|dsa)_", new)} if lang in rules.RENAMED else {}
     if lang == "go": renamed = {m[1]: m[m.lastgroup] for m in rules.GO_RENAMED.finditer(text) if m[1] != m[m.lastgroup]}
-    other_names = re.compile(rf"(?<![\w.])({'|'.join(map(re.escape, renamed))})(?=[.(])") if renamed else None
+    if lang == "rust": renamed = rules.rust_renamed(text)
+    other_names = re.compile(rf"(?<![\w.:])({'|'.join(map(re.escape, renamed))})(?=[.(]|::)") if renamed else None
     joined = set()                                                          # what the line before already reported from this one
     for n, line in enumerate(lines, 1):
         seen, first, own = joined, len(out), len(line); joined = set()
@@ -214,6 +215,11 @@ def breaks(lines: list[str], lang: str, path: str, test: bool) -> list[Break]:
         elif lang in rules.LENGTH_CHECKS and not any(b.line == n for b in out) and re.search(r"(?<![a-z])sig(?:nature)?|[a-z]Sig(?:nature)?", line, re.I) and (m := rules.FIXED_PATTERN.search(line)) and not rules.NOT_SIG.search(line) and not rules.NOT_PUBLIC_KEY.search(line) and not macs & set(re.findall(r"\w+", line.lower())):
             hexed = not re.search(r"[g-zG-Z+/_]|\\w", m[1].replace("a-f", "").replace("A-F", ""))
             add(n, "code expects the old signature length", int(m[2]), sizes.ML_DSA_65["signature"] * 2 if hexed else sizes.need("signature"))
+        if lang in rules.KEY_CHECKS and (m := re.search(rules.KEY_CHECKS[lang], line, re.I)) and not rules.NOT_PUBLIC_KEY.search(m[0]) and not re.search(r"_?(?:ids?|name|path|url)\b", m[0], re.I):
+            add(n, "code expects the old public key length", int(m[m.lastindex]), sizes.ML_DSA_65["public key"])
+        for m in rules.TINY.finditer(line) if lang == "sql" else ():
+            kind = next((k for k, name in rules.NAMES.items() if re.fullmatch(name, m["name"], re.I)), None)
+            if kind: column(n, kind, m["name"], 255, m["type"].upper() == "BLOB", line[m.end():].split(",")[0])
         if lang in rules.HEADER_LIMITS_IN_CODE and (m := re.search(rules.HEADER_LIMITS_IN_CODE[lang], line)) and int(m[1]) < sizes.need("token"):
             add(n, "request header limit is smaller than one signed token", int(m[1]), sizes.need("token"))
         if lang in rules.BUFFERS and (m := re.search(rules.BUFFERS[lang], line)) and 32 < int(m[m.lastindex]) < sizes.ML_DSA_65["signature"] and not rules.NOT_SIG.search(m[0]):
@@ -238,9 +244,10 @@ def breaks(lines: list[str], lang: str, path: str, test: bool) -> list[Break]:
     if lang in ("java", "js"):
         text = "\n".join(lines)
         for m in rules.ANNOTATED.finditer(text):
-            size, name = rules.ANNOTATED_SIZE.search(m["args"]), m["name"] or m["name2"]
+            plain = rules.ANNOTATED_PLAIN.get(m["by"]) if lang == "js" else None
+            size, name = plain and plain.match(m["args"]) or rules.ANNOTATED_SIZE.search(m["args"]), m["name"] or m["name2"]
             kind = next((k for k, pattern in rules.NAMES.items() if re.fullmatch(pattern, name, re.I)), None)
-            if size and kind: column(text.count("\n", 0, m.start("args") + size.start()) + 1, kind, name, int(size[1] or size[2]), bool(rules.RAW.search((m["type"] or m["type2"]) + size[0])), m["args"], "column too small" if m["by"] == "Column" else TURNED_AWAY)
+            if size and kind: column(text.count("\n", 0, m.start("args") + size.start()) + 1, kind, name, int(size[size.lastindex]), bool(rules.RAW.search((m["type"] or m["type2"]) + size[0])), m["args"], "column too small" if m["by"] == "Column" else TURNED_AWAY)
     return out
 
 

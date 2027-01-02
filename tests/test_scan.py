@@ -1094,3 +1094,53 @@ def test_names_close_to_key_loading_are_left_alone(tmp_path, name, code): assert
 
 def test_a_key_whose_type_is_named_on_the_same_line_is_listed_once(tmp_path):
     assert found(put(tmp_path, "a.ts", "import { importPKCS8 } from 'jose';\nconst k = await importPKCS8(pem, 'RS256');")) == [("RS256 token", "signature")]
+
+
+@pytest.mark.parametrize("name, code, algorithm", [
+    ("a.py", "from ecdsa import NIST256p, SigningKey as SK\nk = SK.generate(curve=NIST256p)", "ECDSA"),
+    ("a.py", "from nacl.signing import SigningKey as Ed\nk = Ed.generate()", "Ed25519"),
+    ("a.js", 'const { generateKeyPairSync: make } = require("crypto");\nmake("rsa", { modulusLength: 2048 });', "rsa"),
+    ("a.ts", 'import { generateKeyPairSync as make } from "node:crypto";\nmake("ec", { namedCurve: "P-256" });', "ec"),
+    ("a.rs", "use ed25519_dalek::SigningKey as Ed;\nlet k = Ed::generate(&mut rng);", "Ed25519"),
+    ("a.rs", "use p256::{ecdsa::{SigningKey as P256Key, Signature}, pkcs8};\nlet k = P256Key::random(&mut rng);", "ECDSA"),
+    ("a.rs", "use rsa::{pkcs1, RsaPrivateKey as Key};\nlet k = Key::new(&mut rng, 2048);", "RSA"),
+    ("a.py", "from joserfc.jwk import RSAKey\nk = RSAKey.generate_key(2048)", "RSA"), ("a.py", "from authlib.jose import ECKey\nk = ECKey.import_key(data)", "elliptic curve"),
+    ("a.py", "from joserfc.jwk import OKPKey\nk = OKPKey.generate_key('X25519')", "X25519"),
+])
+def test_keys_made_under_another_name(tmp_path, name, code, algorithm): assert [a for a, _ in found(put(tmp_path, name, code))] == [algorithm]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.js", 'import { readFile as make } from "node:fs";\nmake("rsa", cb);'), ("a.rs", "use std::collections::HashMap as SigningKey2;\nlet k = SigningKey2::new();"),
+    ("a.rs", "use ring::digest as d;\nlet h = d::digest(&d::SHA256, b);"), ("a.py", "from mylib import RSAKey\nk = RSAKey.generate_key(2048)"),
+])
+def test_other_renamed_names_are_left_alone(tmp_path, name, code): assert found(put(tmp_path, name, code)) == []
+
+
+@pytest.mark.parametrize("name, code, has", [
+    ("a.py", "if len(public_key) != 32: raise ValueError", 32), ("a.py", "if len(self.pubkey) not in (33, 65): raise ValueError", 33), ("a.py", "if 32 != len(peer.public_key_bytes): raise ValueError", 32),
+    ("a.js", "if (publicKey.length !== 65) throw new Error('bad');", 65), ("a.go", "if len(pubKey) != 32 { return err }", 32), ("a.rs", "if public_key.len() != 32 { return Err(e); }", 32),
+    ("A.java", "if (publicKey.length != 32) throw e;", 32), ("a.cs", "if (publicKey.Length != 32) throw e;", 32),
+])
+def test_code_that_expects_an_old_public_key(tmp_path, name, code, has):
+    assert [(b.what, b.has, b.needs) for b in put(tmp_path, name, code)["breaks"]] == [("code expects the old public key length", has, 1952)]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.py", "if len(public_keys) == 32: stop()"), ("a.py", "if len(public_key_id) == 64: stop()"), ("a.py", "if len(public_key_hash) == 32: stop()"),
+    ("a.py", "if len(public_key) > 0: go()"), ("a.js", "if (publicKeys.length === 32) stop();"), ("a.js", "if (publicKeyUrl.length > 132) stop();"),
+])
+def test_other_lengths_near_a_public_key(tmp_path, name, code): assert put(tmp_path, name, code)["breaks"] == []
+
+
+@pytest.mark.parametrize("name, code, has", [
+    ("a.sql", "CREATE TABLE a (jwt TINYTEXT);", 255), ("a.sql", "CREATE TABLE a (`signature` TINYBLOB NOT NULL);", 255),
+    ("a.ts", "class A {\n  @IsString()\n  @MaxLength(128)\n  signature: string;\n}", 128), ("a.ts", "class A {\n  @Length(64, 130)\n  publicKey: string;\n}", 130),
+])
+def test_more_limits_that_are_too_small(tmp_path, name, code, has): assert [b.has for b in put(tmp_path, name, code)["breaks"]] == [has]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.sql", "CREATE TABLE a (signature MEDIUMTEXT, signature_note TINYTEXT, webhook_signature TINYTEXT);"), ("a.ts", "class A {\n  @Length(64)\n  signature: string;\n}"), ("a.ts", "class A {\n  @MaxLength(8000)\n  signature: string;\n}"),
+])
+def test_limits_that_are_fine(tmp_path, name, code): assert put(tmp_path, name, code)["breaks"] == []
