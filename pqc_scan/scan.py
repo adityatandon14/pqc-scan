@@ -28,7 +28,7 @@ class Break:
 
 def strip_comments(text: str, lang: str) -> list[str]:
     """Blanks out comments but keeps line numbers. Strings survive, because 'RS256' in a string is a real finding."""
-    if lang in ("java", "js", "go", "prisma"):
+    if lang in ("java", "js", "go", "csharp", "prisma"):
         token = re.compile(r"\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|//[^\n]*|/\*.*?\*/", re.S)
         text = token.sub(lambda m: re.sub(r"[^\n]", " ", m[0]) if m[0].startswith("/") else m[0], text)
     elif lang == "python":
@@ -80,18 +80,18 @@ def uses(lines: list[str], lang: str, path: str, test: bool) -> list[Use]:
     joined = set()                                                          # what the line before already reported from this one
     for n, line in enumerate(lines, 1):
         seen, first, own = joined, len(out), len(line); joined = set()
-        if lang in ("java", "js") and line.rstrip().endswith("(") and n < len(lines): line = line.rstrip() + lines[n].strip(); joined = seen      # the name is often on the next line
+        if lang in ("java", "js", "csharp") and line.rstrip().endswith("(") and n < len(lines): line = line.rstrip() + lines[n].strip(); joined = seen      # the name is often on the next line
         for rule in active:
             for m in rule.pattern.finditer(line):
                 if m.start() >= own: continue
                 if lang == "shell" and SAYS.match(line): continue
                 if lang not in ("json", "shell") and is_prose(line, m.start(1) if m.groups() and m[1] else m.start(), rule.job == rules.DONE):
                     continue
-                if rule.job == rules.SECRECY and lang in ("go", "java", "js", "python") and re.search(r"TLS_|DHE|tls\.", m[0]):
+                if rule.job == rules.SECRECY and lang in ("go", "java", "js", "python", "csharp") and re.search(r"TLS_|DHE|tls\.", m[0]):
                     opens, whole = list_around(lines, n)
                     if SWITCHED_OFF.search(opens) or ("tls.C" in m[0] or "tls.X" in m[0]) and "MLKEM" in whole: continue      # turned off, or already paired with ML-KEM
                 name = rule.algorithm.replace("$1", m.group(1).strip() if m.groups() else "")
-                if lang in ("shell", "config", "go"): name = rules.SPELLING.get(name, name)
+                if lang in ("shell", "config", "go", "csharp"): name = rules.SPELLING.get(name, name)
                 if rule.job == rules.SECRECY and re.search(r"mlkem|ml-kem|sntrup", name, re.I):
                     continue                                            # a hybrid list: the DONE rule reports it
                 if (name, rule.job) not in seen:
@@ -139,7 +139,7 @@ def breaks(lines: list[str], lang: str, path: str, test: bool) -> list[Break]:
         if has < needs and not rules.NOT_PUBLIC_KEY.search(name) and not (kind == "signature" and re.search(r"primary key|unique", rest, re.I)): add(n, f"{kind} {what}", has, needs)
     for n, line in enumerate(lines if lang != "json" else [], 1):
         named = re.search(r"sig|key|jwt|token|column", line, re.I)
-        own = len(line); call = whole_call(lines, n) if named and lang in ("python", "js") else line
+        own = len(line); call = whole_call(lines, n) if named and lang in ("python", "js", "csharp") else line
         for kind, name in rules.NAMES.items() if named else ():
             for langs, pattern in rules.COLUMNS + rules.INPUT_LIMITS:
                 if lang not in langs: continue
@@ -163,6 +163,12 @@ def breaks(lines: list[str], lang: str, path: str, test: bool) -> list[Break]:
         for kind, name in rules.NAMES.items():
             for m in re.finditer(rules.SCHEMA_LIMITS[lang].replace("{name}", name), text, re.M):
                 column(text.count("\n", 0, m.start("size")) + 1, kind, m["name"], int(m["size"]), False, "", TURNED_AWAY)
+    if lang == "csharp":
+        text = "\n".join(lines)
+        for pattern, what in ((rules.ATTRIBUTE, TURNED_AWAY), (rules.FLUENT, "column too small")):
+            for m in pattern.finditer(text):
+                kind = next((k for k, name in rules.NAMES.items() if re.fullmatch(name, m["name"], re.I)), None)
+                if kind: column(text.count("\n", 0, m.start("size")) + 1, kind, m["name"], int(m["size"]), bool(rules.RAW.search((m["type"] or "") + m[0][-30:])), "", what)
     if lang in ("java", "js"):
         text = "\n".join(lines)
         for m in rules.ANNOTATED.finditer(text):

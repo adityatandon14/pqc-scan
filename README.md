@@ -54,7 +54,7 @@ REPLACE NEXT: signatures, which can be forged once a large quantum computer exis
 NIST's dates for RSA, ECDSA, EdDSA and Diffie-Hellman: deprecated after 2030, not allowed after 2035 (NIST IR 8547).
 ```
 
-It reads Python, Jupyter notebooks, Java, Kotlin, JavaScript, TypeScript, Go, shell scripts, Makefiles, Dockerfiles, SQL, Prisma, Terraform, YAML, JSON, `.env` files, nginx, Apache and HAProxy settings, SSH settings and key files. Templates such as `nginx.conf.template` and scripts with no file ending count too. It can't read C#, Rust, C, PHP, Ruby or Swift yet. If it meets them, it says how many files it didn't check. It skips comments, sentences in error messages, HMACs and other things quantum computers don't break.
+It reads Python, Jupyter notebooks, Java, Kotlin, JavaScript, TypeScript, Go, C#, shell scripts, Makefiles, Dockerfiles, SQL, Prisma, Terraform, YAML, JSON, `.env` files, nginx, Apache and HAProxy settings, SSH settings and key files. Templates such as `nginx.conf.template` and scripts with no file ending count too. It can't read Rust, C, PHP, Ruby or Swift yet. If it meets them, it says how many files it didn't check. It skips comments, sentences in error messages, HMACs and other things quantum computers don't break.
 
 ## Stop new ones in CI
 
@@ -83,7 +83,9 @@ In January 2027, rules were added for common token, TLS and SSH libraries in Jav
 
 Key files that only say `PRIVATE KEY` or `PUBLIC KEY` are opened to see which algorithm they're for. There are 89 in those projects. OpenSSL gave the same answer for all 79 it could read. The rest are six ML-DSA keys, which that version of OpenSSL doesn't know, and four locked with a password.
 
-There's no such check for Java, JavaScript or the size list. Those have unit tests only.
+C# was added in January 2027. One of the 30 projects is written in it. pqc-scan finds 36 uses there, all 36 were read, and all were real.
+
+There's no such check for Java, JavaScript, C# or the size list. Those have unit tests only.
 
 **A real example.** Auth.js stores login tokens in MySQL through its Drizzle adapter (version 1.11.3). The `id_token` column holds [2,048 characters](https://github.com/nextauthjs/next-auth/blob/a1a16a5a7780488c7449feece410033f445d0b31/packages/adapter-drizzle/src/lib/mysql.ts#L62). An ML-DSA-65 signature alone takes 4,412. Nothing is wrong today. It stops fitting when a login provider starts signing with ML-DSA.
 

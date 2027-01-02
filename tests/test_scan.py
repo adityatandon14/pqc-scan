@@ -477,8 +477,8 @@ def test_length_rules_in_sql_and_go_tags(tmp_path, name, code, has): assert [b.h
 
 
 def test_says_which_languages_it_could_not_read(tmp_path):
-    (tmp_path / "P.cs").write_text("var k = RSA.Create(2048);"); (tmp_path / "m.rs").write_text("fn main() {}"); (tmp_path / "n.rs").write_text("")
-    text = report.text(scan(tmp_path)); assert "0 uses" in text and "can't read these languages yet: Rust (2 files), C# (1 file)" in text
+    (tmp_path / "P.php").write_text("openssl_sign($a, $b, $k);"); (tmp_path / "m.rs").write_text("fn main() {}"); (tmp_path / "n.rs").write_text("")
+    text = report.text(scan(tmp_path)); assert "0 uses" in text and "can't read these languages yet: Rust (2 files), PHP (1 file)" in text
 
 
 ED25519 = "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g\n-----END PRIVATE KEY-----"      # the published example in RFC 8032
@@ -515,3 +515,25 @@ def test_notebooks_are_read_without_their_text_and_output(tmp_path):
 
 
 def test_changing_a_column_in_alembic(tmp_path): assert [b.has for b in put(tmp_path, "m.py", "op.alter_column('t', 'signature', existing_type=sa.Text(), type_=sa.String(128))")["breaks"]] == [128]
+
+
+@pytest.mark.parametrize("code, algorithm, job", [
+    ("var k = RSA.Create(2048);", "RSA", "keys"), ("rsa.Encrypt(d, RSAEncryptionPadding.OaepSHA256);", "RSA", "secrecy"), ("rsa.SignData(d, h, RSASignaturePadding.Pss);", "RSA", "signature"),
+    ("using var e = ECDsa.Create(ECCurve.NamedCurves.nistP256);", "ECDSA", "signature"), ("var dh = ECDiffieHellman.Create();", "ECDH", "secrecy"), ("new SigningCredentials(key,\n  SecurityAlgorithms.RsaSha256)", "RS256 token", "signature"),
+    ("new SigningCredentials(key, SecurityAlgorithms.EcdsaSha384Signature)", "ES384 token", "signature"), ('ValidAlgorithms = new[] { "RS256" }', "RS256 token", "signature"), ("IJwtAlgorithm a = new ES256Algorithm(k);", "ES256 token", "signature"),
+    ("var k = MLDsa.GenerateKey(a);", "MLDsa", "done")])
+def test_reads_c_sharp(tmp_path, code, algorithm, job): assert found(put(tmp_path, "A.cs", code)) == [(algorithm, job)]
+
+
+@pytest.mark.parametrize("code", ["// RSA.Create(2048)", "/* ECDsa.Create() */", "new SigningCredentials(key, SecurityAlgorithms.HmacSha256)", 'throw new Exception("RSA keys must be made with RSA.Create(2048) first");', "var x = MyRSA.Created();"])
+def test_leaves_other_c_sharp_alone(tmp_path, code): assert found(put(tmp_path, "A.cs", code)) == []
+
+
+@pytest.mark.parametrize("code, has", [
+    ("[MaxLength(128)]\npublic string Signature { get; set; }", [128]), ("[Required, StringLength(128)]\npublic string? PublicKey { get; set; }", [128]), ("[MaxLength(64)]\n[Required]\npublic required byte[] Signature { get; init; }", [64]),
+    ("b.Property(x => x.Signature).HasMaxLength(128);", [128]), ('b.Property<string>("Signature")\n  .IsRequired()\n  .HasMaxLength(128);', [128]), ('b.Property<byte[]>("Signature").HasColumnType("varbinary(64)");', [64]),
+    ('Signature = table.Column<string>(type: "nvarchar(128)", maxLength: 128, nullable: false),', [128]), ('Signature = table.Column<byte[]>(type: "varbinary(64)", nullable: false),', [64]),
+    ("if (signature.Length != 64) return false;", [64]), ("if (64 != sig.Length) throw e;", [64]),
+    ("[MaxLength(8000)]\npublic string Signature { get; set; }", []), ("[MaxLength(64)]\npublic string WebhookSignature { get; set; }", []), ("[MaxLength(64)]\npublic string Name { get; set; }\npublic string Signature { get; set; }", []),
+    ("b.Property(x => x.Signature);\nb.Property(x => x.Name).HasMaxLength(64);", []), ("b.Property(x => x.Signature).IsRequired().Property(x => x.Name).HasMaxLength(64);", []), ("b.Property(x => x.Data).HasMaxLength(4000);", [])])
+def test_sizes_in_c_sharp(tmp_path, code, has): assert [b.has for b in put(tmp_path, "A.cs", code)["breaks"]] == has

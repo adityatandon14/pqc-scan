@@ -10,12 +10,12 @@ import re
 from dataclasses import dataclass
 
 SECRECY, SIGNATURE, KEYS, DONE = "secrecy", "signature", "keys", "done"
-CODE = {".py": "python", ".ipynb": "python", ".java": "java", ".kt": "java", ".scala": "java", ".js": "js", ".mjs": "js", ".cjs": "js", ".jsx": "js", ".ts": "js", ".mts": "js", ".tsx": "js", ".go": "go"}
+CODE = {".py": "python", ".ipynb": "python", ".java": "java", ".kt": "java", ".scala": "java", ".js": "js", ".mjs": "js", ".cjs": "js", ".jsx": "js", ".ts": "js", ".mts": "js", ".tsx": "js", ".go": "go", ".cs": "csharp", ".razor": "csharp", ".cshtml": "csharp"}
 CONFIG = {".conf": "config", ".cnf": "config", ".yml": "config", ".yaml": "config", ".tf": "config", ".properties": "config", ".toml": "config", ".ini": "config", ".xml": "config",
           ".cfg": "config", ".nginx": "config", ".vhost": "config", ".hcl": "config", ".tfvars": "config", ".tpl": "config"}
 OTHER = {".sql": "sql", ".prisma": "prisma", ".json": "json", ".jsonc": "json", ".json5": "json", ".mk": "shell", ".p8": "pem", ".csr": "pem", ".pub": "pem", ".pem": "pem", ".crt": "pem", ".key": "pem", ".cer": "pem", ".sh": "shell", ".bash": "shell", ".zsh": "shell", ".dockerfile": "shell"}
 # Code it can't read yet. The report says so, because "0 uses" would look like good news.
-UNSUPPORTED = {".cs": "C#", ".rs": "Rust", ".rb": "Ruby", ".php": "PHP", ".swift": "Swift", ".m": "Objective-C", ".c": "C or C++", ".cc": "C or C++", ".cpp": "C or C++", ".cxx": "C or C++", ".h": "C or C++", ".hpp": "C or C++",
+UNSUPPORTED = {".rs": "Rust", ".rb": "Ruby", ".php": "PHP", ".swift": "Swift", ".m": "Objective-C", ".c": "C or C++", ".cc": "C or C++", ".cpp": "C or C++", ".cxx": "C or C++", ".h": "C or C++", ".hpp": "C or C++",
                ".ex": "Elixir", ".exs": "Elixir", ".erl": "Erlang", ".dart": "Dart", ".vue": "Vue", ".svelte": "Svelte", ".ps1": "PowerShell", ".vb": "Visual Basic", ".pl": "Perl", ".groovy": "Groovy"}
 LANGUAGE = {**CODE, **CONFIG, **OTHER}
 
@@ -53,7 +53,7 @@ RULES = [
     r("python", r"(?<![\w.])OAEP\(", "RSA", SECRECY, needs="hazmat.primitives.asymmetric"), r("python", r"(?<![\w.])(?:PSS|PKCS1v15)\(", "RSA", SIGNATURE, needs="hazmat.primitives.asymmetric"),
     r("python", r"(?<![\w.])generate_private_key\(", "RSA or elliptic curve", KEYS, needs="hazmat.primitives.asymmetric"),
     # SSH spells its key exchange out in plain text, which also catches hand-written Diffie-Hellman
-    r("python java js go config", r"['\"\s,](diffie-hellman-group[\w-]+|ecdh-sha2-nistp\d+|curve25519-sha256(?:@libssh\.org)?)['\"\s,]", "$1", SECRECY),
+    r("python java js go csharp config", r"['\"\s,](diffie-hellman-group[\w-]+|ecdh-sha2-nistp\d+|curve25519-sha256(?:@libssh\.org)?)['\"\s,]", "$1", SECRECY),
     r("python", r"(?<![\w.])rsa\.encrypt\(|(?<![\w.])rsa\.decrypt\(", "RSA", SECRECY, needs="import rsa\n"), r("python", r"(?<![\w.])rsa\.(?:sign|verify)\(", "RSA", SIGNATURE, needs="import rsa\n"),
     r("python", r"\bALGORITHMS\.(RS256|RS384|RS512|ES256|ES384|ES512)\b", "$1 token", SIGNATURE), r("python", r"\bALGORITHMS\.(RSA_OAEP(?:_256)?|RSA1_5|ECDH_ES\w*)\b", "$1", SECRECY),      # python-jose
     r("python", r"\bcrypto\.TYPE_(RSA|DSA)\b", "$1", KEYS), r("python", r"\b(?:JsonWebKey|JWK)\.generate(?:_key)?\((?:kty\s*=\s*)?['\"](RSA|EC|OKP)['\"]", "$1", KEYS),      # pyOpenSSL, Authlib, jwcrypto
@@ -88,10 +88,18 @@ RULES = [
     r("go", r"\.ECDH\(", "ECDH", SECRECY, needs="ecdh"),
     r("go", r"\bx509\.SHA\d+With(RSA)(?:PSS)?\b", "$1", SIGNATURE), r("go", r"\bx509\.(ECDSA)WithSHA\d+\b", "$1", SIGNATURE), r("go", r"\bx509\.Pure(Ed25519)\b", "$1", SIGNATURE),
     r("go", r"\bbox\.(?:Seal|Open|SealAnonymous|OpenAnonymous|GenerateKey|Precompute)\(", "X25519", SECRECY, needs="nacl/box"),
+    # C#
+    r("csharp", r"\bRSA\.Create\(|\bnew\s+RSA(?:CryptoServiceProvider|Cng|OpenSsl)\(|\bnew\s+RsaSecurityKey\(", "RSA", KEYS),
+    r("csharp", r"\bRSAEncryptionPadding\.\w+|\bSecurityAlgorithms\.Rsa(?:OAEP|OaepKeyWrap|PKCS1|V15KeyWrap)\b", "RSA", SECRECY), r("csharp", r"\bRSASignaturePadding\.\w+", "RSA", SIGNATURE),
+    r("csharp", r"\bECDsa\.Create\(|\bnew\s+ECDsa(?:Cng|OpenSsl|SecurityKey)\(", "ECDSA", SIGNATURE), r("csharp", r"\bECDiffieHellman\.Create\(|\bnew\s+ECDiffieHellman(?:Cng|OpenSsl)\(", "ECDH", SECRECY),
+    r("csharp", r"(?<!\w)DSA\.Create\(|\bnew\s+DSA(?:CryptoServiceProvider|Cng|OpenSsl)\(", "DSA", SIGNATURE),
+    r("csharp", r"\bSecurityAlgorithms\.RsaSha(\d+)", "RS$1 token", SIGNATURE), r("csharp", r"\bSecurityAlgorithms\.RsaSsaPssSha(\d+)", "PS$1 token", SIGNATURE), r("csharp", r"\bSecurityAlgorithms\.EcdsaSha(\d+)", "ES$1 token", SIGNATURE),
+    r("csharp", r"\bnew\s+((?:RS|PS|ES)\d{3})Algorithm\(", "$1 token", SIGNATURE), r("csharp", r"\bnew\s+(Ed25519|X25519|Rsa|EC|DH)KeyPairGenerator\(", "$1", KEYS),      # JWT.NET and BouncyCastle
+    r("csharp", r"\bnew\s+(?:X25519|ECDH\w*|DH)Agreement\(", "ECDH", SECRECY, needs="BouncyCastle"), r("csharp", r"\b(MLKem|MLDsa)\.(?:GenerateKey|Import\w+)\((?!.*ML(?:Kem|Dsa)\d)", "$1", DONE),
     # Encrypted tokens (JWE)
-    r("python java js go", r"['\"](RSA-OAEP(?:-\d+)?|RSA1_5|ECDH-ES(?:\+A\d+KW)?)['\"]", "$1", SECRECY),
+    r("python java js go csharp", r"['\"](RSA-OAEP(?:-\d+)?|RSA1_5|ECDH-ES(?:\+A\d+KW)?)['\"]", "$1", SECRECY),
     # Signed tokens, in any code or settings file
-    r("python java js go config", r"['\"=:\s\[,](RS256|RS384|RS512|PS256|PS384|PS512|ES256|ES384|ES512|ES256K|EdDSA)['\"\s\],;]", "$1 token", SIGNATURE),
+    r("python java js go csharp config", r"['\"=:\s\[,](RS256|RS384|RS512|PS256|PS384|PS512|ES256|ES384|ES512|ES256K|EdDSA)['\"\s\],;]", "$1 token", SIGNATURE),
     r("config", r"[=:\s,](RS256|RS384|RS512|PS256|PS384|PS512|ES256|ES384|ES512|ES256K|EdDSA)$", "$1 token", SIGNATURE),      # alg: RS256, with nothing after it
     r("js", r"`(RS256|RS384|RS512|PS256|PS384|PS512|ES256|ES384|ES512|ES256K|EdDSA)`", "$1 token", SIGNATURE),
     r("java", r"\b(?:JWSAlgorithm|SignatureAlgorithm|Jwts\.SIG)\.(?:Family\.)?(RS256|RS384|RS512|PS256|PS384|PS512|ES256|ES384|ES512|ES256K|EdDSA)\b", "$1 token", SIGNATURE),
@@ -99,9 +107,9 @@ RULES = [
     # TLS and SSH settings made in code. A list that already has an ML-KEM pair in it is fine.
     r("go", r"^(?!.*MLKEM).*?\btls\.(CurveP256|CurveP384|CurveP521|X25519)\b", "$1", SECRECY),
     r("python", r"\.set_ecdh_curve\(", "ECDH", SECRECY),
-    r("python java js go", r"\bTLS_(ECDHE|DHE)_(?:RSA|ECDSA|DSS)_WITH_", "$1", SECRECY),
-    r("python java js go config", r"(?<![!\w-])(?:tls\.)?TLS_RSA_WITH_|(?<![!\w-])kRSA\b", "RSA key exchange", SECRECY),
-    r("python java js go", r"['\":+\s](ECDHE|DHE)(?:-(?:RSA|ECDSA)-|\+(?:AES|CHACHA))", "$1", SECRECY),      # OpenSSL's names for them
+    r("python java js go csharp", r"\bTLS_(ECDHE|DHE)_(?:RSA|ECDSA|DSS)_WITH_", "$1", SECRECY),
+    r("python java js go csharp config", r"(?<![!\w-])(?:tls\.)?TLS_RSA_WITH_|(?<![!\w-])kRSA\b", "RSA key exchange", SECRECY),
+    r("python java js go csharp", r"['\":+\s](ECDHE|DHE)(?:-(?:RSA|ECDSA)-|\+(?:AES|CHACHA))", "$1", SECRECY),      # OpenSSL's names for them
     r("python", r"\b(RSA|ECDSA|Ed25519)Key\.(?:generate|from_private_key(?:_file)?)\(", "$1", KEYS, needs="paramiko"),
     # Servers and infrastructure
     r("config", r"\bssl_ecdh_curve\s+([^;]+);", "$1", SECRECY), r("config", r"^\s*KexAlgorithms[\s=]+\"?([^\s\"-][^\s\"]*)", "$1", SECRECY, re.I),      # a list that starts with - takes algorithms away
@@ -123,11 +131,11 @@ RULES = [
     r("json", r"\"(RSA-OAEP(?:-\d+)?|RSA1_5|ECDH-ES(?:\+A\d+KW)?)\"(?!\s*:)", "$1", SECRECY),
     r("json", r"\"(ML-DSA-\d+|ML-KEM-\d+)\"(?!\s*:)", "$1", DONE),
     # Cloud key services: AWS KMS and Google Cloud KMS, in code or in settings
-    r("python java js go config json", r"(?<![\w-])['\"]?(RSAES_OAEP_SHA_(?:1|256))\b", "$1", SECRECY, needs="RSAES_OAEP"),
-    r("python java js go config json", r"(?<![\w-])['\"]?(RSASSA_(?:PSS|PKCS1_V1_5)_SHA_\d{3}|ECDSA_SHA_\d{3}|ED25519_SHA_512)\b", "$1", SIGNATURE, needs="_SHA_"),
-    r("python java js go config json", r"\b(?:KeySpec|CustomerMasterKeySpec|KeyPairSpec|key_spec|keySpec)(?:['\"]?\s*[:=]\s*['\"]?|\.)(RSA_\w+)", "$1", KEYS, needs="RSA_"),
-    r("python java js go config json", r"\b(?:KeySpec|CustomerMasterKeySpec|KeyPairSpec|key_spec|keySpec)(?:['\"]?\s*[:=]\s*['\"]?|\.)(ECC_\w+)", "$1", KEYS, needs="ECC_"),
-    r("python java js go", r"['\"._]((?:RSA|EC)_SIGN_\w*\d\w*)\b", "$1", SIGNATURE, needs="_SIGN_"), r("python java js go", r"['\"._](RSA_DECRYPT_OAEP_\w+)\b", "$1", SECRECY, needs="RSA_DECRYPT"),
+    r("python java js go csharp config json", r"(?<![\w-])['\"]?(RSAES_OAEP_SHA_(?:1|256))\b", "$1", SECRECY, needs="RSAES_OAEP"),
+    r("python java js go csharp config json", r"(?<![\w-])['\"]?(RSASSA_(?:PSS|PKCS1_V1_5)_SHA_\d{3}|ECDSA_SHA_\d{3}|ED25519_SHA_512)\b", "$1", SIGNATURE, needs="_SHA_"),
+    r("python java js go csharp config json", r"\b(?:KeySpec|CustomerMasterKeySpec|KeyPairSpec|key_spec|keySpec)(?:['\"]?\s*[:=]\s*['\"]?|\.)(RSA_\w+)", "$1", KEYS, needs="RSA_"),
+    r("python java js go csharp config json", r"\b(?:KeySpec|CustomerMasterKeySpec|KeyPairSpec|key_spec|keySpec)(?:['\"]?\s*[:=]\s*['\"]?|\.)(ECC_\w+)", "$1", KEYS, needs="ECC_"),
+    r("python java js go csharp", r"['\"._]((?:RSA|EC)_SIGN_\w*\d\w*)\b", "$1", SIGNATURE, needs="_SIGN_"), r("python java js go csharp", r"['\"._](RSA_DECRYPT_OAEP_\w+)\b", "$1", SECRECY, needs="RSA_DECRYPT"),
     r("go", r"\btypes\.SigningAlgorithmSpec(Ecdsa|Rsassa)\w+", "$1", SIGNATURE, needs="SigningAlgorithmSpec"), r("go", r"\btypes\.(?:KeySpec|CustomerMasterKeySpec|DataKeyPairSpec)(Rsa|Ecc)\w+", "$1", KEYS, needs="Spec"),
     # A Java signature name kept in a constant, and passkeys, which name their algorithm by number
     r("java", r"\"(SHA\d+with(?:RSA|ECDSA|DSA)(?:andMGF1)?)\"", "$1", SIGNATURE, needs="with"),
@@ -140,8 +148,8 @@ RULES = [
     r("shell config", r"--(?:key-spec|customer-master-key-spec)[\s=]+['\"]?((?:RSA|ECC)_\w+)", "$1", KEYS, needs="key-spec"),
     r("shell", r"['\"=:\s,](RS256|RS384|RS512|PS256|PS384|PS512|ES256|ES384|ES512|ES256K|EdDSA)(?=['\"\s,;]|$)", "$1 token", SIGNATURE),
     # Already quantum-safe
-    r("python java js go config shell", r"\b(ML-KEM-?\d*|MLKEM\d+|X25519MLKEM768|mlkem768x25519\S*|sntrup761x25519\S*)\b", "$1", DONE, re.I),
-    r("python java js go config shell", r"\b(ML-DSA-?\d*|MLDSA\d+|SLH-DSA[-\w]*)\b", "$1", DONE, re.I),
+    r("python java js go csharp config shell", r"\b(ML-KEM-?\d*|MLKEM\d+|X25519MLKEM768|mlkem768x25519\S*|sntrup761x25519\S*)\b", "$1", DONE, re.I),
+    r("python java js go csharp config shell", r"\b(ML-DSA-?\d*|MLDSA\d+|SLH-DSA[-\w]*)\b", "$1", DONE, re.I),
 ]
 
 SPELLING = {"rsa": "RSA", "Rsa": "RSA", "Rsassa": "RSA", "ecdsa": "ECDSA", "Ecdsa": "ECDSA", "dsa": "DSA", "ed25519": "Ed25519", "ec": "elliptic curve", "p": "elliptic curve", "ed": "Ed25519", "EC": "elliptic curve", "Ecc": "elliptic curve"}      # one name for each, so the report counts them together
@@ -168,6 +176,8 @@ COLUMNS = [
     (("js",), r"\.(?:string|varchar|char|binary)\(\s*['\"]({name})['\"]\s*,\s*(\d+)"),
     (("go",), r"\b({name})\s+\*?(?:string|\[\]byte|sql\.NullString)\s+`[^`]*\bgorm:\"[^\"]*(?:size:|(?:char|binary)\()\s*(\d+)"),
     (("prisma",), r"^\s*({name})\s+(?:String|Bytes)\??\s.*@db\.(?:N?VarChar|N?Char|VarBinary|Binary)\(\s*(\d+)"),
+    (("csharp",), r"\b({name})\s*=\s*table\.Column<[^>]+>\([^\"]*(?:\"[^\"]*\"[^\"]*?)?\bmaxLength\s*:\s*(\d+)"),      # Entity Framework migrations
+    (("csharp",), r"\b({name})\s*=\s*table\.Column<[^>]+>\((?!.*maxLength)\s*type\s*:\s*\"(?:n?varchar|varbinary|n?char|character varying|binary)\((\d+)\)"),
     (("js",), r"\b({name})\b\s*:\s*(?:varchar|char|DataTypes\.STRING|Sequelize\.STRING)\(.*?(\d+)"),
 ]
 # Input checks that turn away anything longer: pydantic, zod and Mongoose
@@ -187,6 +197,9 @@ SCHEMA_LIMITS = {
 _ARGS = r"\([^()]*(?:\([^()]*\)[^()]*)*\)"
 ANNOTATED = re.compile(rf"@(?P<by>Column|Size|Length|MaxLength)(?P<args>{_ARGS})(?:\s*@[\w.]+(?:{_ARGS})?)*\s*(?:(?:private|protected|public|final|static|readonly|lateinit|var|val|open|override)\s+)*"
                        r"(?:(?P<type>String|[bB]yte\s*\[\])\s+(?P<name>\w+)|(?P<name2>\w+)\s*[?!]?\s*:\s*(?P<type2>[sS]tring|ByteArray|Buffer))")
+ATTRIBUTE = re.compile(r"\[(?:[\w., ()\"=]*,\s*)?(?:MaxLength|StringLength|Length)\((?:\d+,\s*)?(?P<size>\d+)[^\]]*\](?:\s*\[[^\]]*\])*\s*public\s+(?:required\s+|virtual\s+)*(?P<type>string|byte\[\])\??\s+(?P<name>\w+)")      # C#: [MaxLength(128)] public string Signature
+# Entity Framework: .Property(x => x.Signature).IsRequired().HasMaxLength(128)
+FLUENT = re.compile(r"\.Property(?:<(?P<type>[^>]+)>)?\(\s*(?:\w+\s*=>\s*\w+\.|\")(?P<name>\w+)\"?\s*\)(?:(?!\.Property\b)[^;]){0,300}?\.(?:HasMaxLength\(\s*|HasColumnType\(\s*\"(?:n?varchar|varbinary|n?char|binary)\()(?P<size>\d+)")
 ANNOTATED_SIZE = re.compile(r"\b(?:length|max)\s*[:=]\s*['\"]?(\d+)|(?:char|binary)\((\d+)\)", re.I)
 LENGTH_CHECKS = {
     "python": r"\blen\(\s*(?:\w+\.)*\w*(?:sig|signature)\w*\s*\)\s*(?:==|!=|<=|>|(?:not\s+)?in\s*[(\[{])\s*(64|70|71|72|96|128|132|256|384|512)\b",
@@ -194,10 +207,12 @@ LENGTH_CHECKS = {
     "java": r"\b\w*(?:sig|signature)\w*(?:\(\))?\.length(?:\(\))?\s*(?:==|!=|<=|>)\s*(64|70|71|72|96|128|132|256|384|512)\b",
     "go": r"\blen\(\s*(?:\w+\.)*\w*(?:sig|signature)\w*\s*\)\s*(?:==|!=|<=|>)\s*(ed25519\.SignatureSize|64|70|71|72|96|128|132|256|384|512)\b",
 }
+LENGTH_CHECKS["csharp"] = LENGTH_CHECKS["java"]      # .Length matches too, because capitals are ignored
 # The same checks with the number first: 64 != len(signature)
 REVERSED_CHECKS = {lang: r"(?<![\w.])(64|70|71|72|96|128|132|256|384|512)\s*(?:===?|!==?|>=|<)\s*" + what for lang, what in {
     "python": r"len\(\s*(?:\w+\.)*\w*(?:sig|signature)\w*\s*\)", "go": r"len\(\s*(?:\w+\.)*\w*(?:sig|signature)\w*\s*\)",
     "js": r"(?:\w+\.)*\w*(?:sig|signature)\w*\.(?:length|byteLength)\b", "java": r"(?:\w+\.)*\w*(?:sig|signature)\w*(?:\(\))?\.length\b"}.items()}
+REVERSED_CHECKS["csharp"] = REVERSED_CHECKS["java"]
 BUFFERS = {"go": r"\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s+\[(\d+)\]byte|\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*:?=\s*make\(\[\]byte,\s*(\d+)\)", "java": r"\bbyte\s*\[\]\s*(\w*(?:[sS]ig|[sS]ignature)\w*)\s*=\s*new\s+byte\s*\[\s*(\d+)\s*\]"}
 HEADER_LIMITS = [r"\blarge_client_header_buffers\s+\d+\s+(\d+)([km]?)", r"max-http-(?:request-)?header-size\s*[:=]\s*['\"]?(\d+)\s*([km]?)", r"^\s*LimitRequestFieldSize\s+(\d+)()", r"maxHttpHeaderSize\s*=\s*\"(\d+)([km]?)\""]
 COOKIE = re.compile(r"(?:set_cookie|setCookie|res\.cookie|cookies\(?\)?\.set)\(.*\b(?:\w*jwt\w*|(?:access|id|auth|session)_?token)\b", re.I)
