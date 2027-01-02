@@ -42,6 +42,10 @@ def from_node(name: str) -> re.Pattern: return re.compile(rf"\{{[^{{}}]*\b{name}
 IMPORTS_RSA = re.compile(r"(?m)^[ \t]*import[ \t]+(?:[\w. ]+,[ \t]*)*rsa[ \t]*(?:$|,|as\b)")
 _CALLED = r"(?<![\w.$])(?<!function )"
 
+# Rust: ways a key is made or read, and a name taken from a library: use p256::{ecdh::EphemeralSecret, PublicKey};
+_MADE = r"(?:from|try_from|generate|try_generate|random|read_pkcs8)\w*\("
+def _rust_import(library: str, name: str) -> re.Pattern: return re.compile(rf"\buse\s+{library}::[^;]*\b{name}\b(?!\s+as\b)")
+
 _XML = "python java js go csharp rust config json"
 
 
@@ -128,7 +132,7 @@ RULES = [
     r("rust", r"\bOaep::new|^(?!\s*(?:pub\s+)?use\b).*?\bPkcs1v15Encrypt\b", "RSA", SECRECY), r("rust", r"\bPkcs1v15Sign::new|\bPss::new|\bsignature::RSA_P\w+", "RSA", SIGNATURE),
     r("rust", r"\b(?:SigningKey|Keypair)::(?:generate|from_\w+)\(", "Ed25519", SIGNATURE, needs="ed25519_dalek"), r("rust", r"\bSigningKey::(?:random|from_\w+)\(", "ECDSA", SIGNATURE, needs="::ecdsa"),
     r("rust", r"\bEd25519KeyPair::\w+\(|\bsignature::ED25519\b|\bPKey::generate_ed25519\(|\b(?:En|De)codingKey::from_ed_\w+\(", "Ed25519", SIGNATURE), r("rust", r"\bEcdsaKeyPair::\w+\(|\bsignature::ECDSA_\w+", "ECDSA", SIGNATURE),
-    r("rust", r"\b(?:EphemeralSecret|ReusableSecret|StaticSecret)::(?:random|from)\w*\(", "X25519", SECRECY, needs="x25519_dalek"), r("rust", r"\bEphemeralSecret::(?:<[^>]*>::)?random\(", "ECDH", SECRECY, needs="::ecdh"), r("rust", r"\.diffie_hellman\(", "ECDH", SECRECY),
+    r("rust", r"\b(?:EphemeralSecret|ReusableSecret|StaticSecret)::(?:random|from|new)\w*\(", "X25519", SECRECY, needs="x25519_dalek"), r("rust", r"\bEphemeralSecret::(?:<[^>]*>::)?(?:random|generate)\w*\(", "ECDH", SECRECY, needs="::ecdh"), r("rust", r"\.diffie_hellman\(", "ECDH", SECRECY),
     r("rust", r"\bagreement::(X25519)\b", "$1", SECRECY), r("rust", r"\bagreement::ECDH_\w+", "ECDH", SECRECY), r("rust", r"\bPKey::generate_x25519\(", "X25519", SECRECY), r("rust", r"\bDh::(?:generate_params|from_\w+|get_\w+)\(", "Diffie-Hellman", SECRECY),
     r("rust", r"\bEcKey::(?:generate|from_\w+|private_key_from\w*)\(|\b(?:En|De)codingKey::from_ec_\w+\(", "elliptic curve", KEYS), r("rust", r"\bKeyPair::generate\w*\((?!.*PKCS_(?:RSA|ED25519))", "elliptic curve", KEYS, needs="rcgen"),
     r("rust", r"\bKeyPair::generate\w*\(.*?PKCS_(RSA)", "$1", KEYS), r("rust", r"\bKeyPair::(?:generate\w*\(.*?PKCS_ED25519|generate_ed25519\()", "Ed25519", SIGNATURE),
@@ -252,6 +256,14 @@ RULES = [
     r("go", r"(?<![\w.])crypto\.(?:GenerateKey|HexToECDSA|ToECDSA|LoadECDSA|Sign|SigToPub|Ecrecover|VerifySignature)\(", "secp256k1", SIGNATURE, needs="go-ethereum/crypto\""), r("go", r"(?<![\w.])sign\.(?:GenerateKey|Sign|Open)\(", "Ed25519", SIGNATURE, needs="x/crypto/nacl/sign\""),
     r("rust", r"\bSecp256k1::(?:new|signing_only|verification_only|gen_new)\(", "secp256k1", SIGNATURE), r("js", r"(?<![\w.])Keypair\.(?:generate|fromSecretKey|fromSeed)\(", "Ed25519", SIGNATURE, needs="@solana/web3.js"),
     r("js", r"\b(ed25519|ed448|x25519|x448|secp256k1|schnorr|p256|p384|p521)\.keygen(?:Async)?\(", "$1", KEYS, needs="@noble/"),
+    # RustCrypto: the curve, rsa or ed25519_dalek in front of the key, or imported by name
+    r("rust", r"(?<![\w:])(?:p192|p224|p256|p384|p521|k256|bp(?:256|384)::[rt]1)::(?:SecretKey|PublicKey)::" + _MADE, "elliptic curve", KEYS), r("rust", r"\belliptic_curve::(?:SecretKey|PublicKey)::(?:<.+?>::)?" + _MADE, "elliptic curve", KEYS),
+    *(r("rust", rf"(?<![\w:]){key}::" + _MADE, "elliptic curve", KEYS, needs=_rust_import("(?:p192|p224|p256|p384|p521|k256)", key)) for key in ("SecretKey", "PublicKey")),
+    r("rust", r"(?<!\w)ecdsa::(?:Signing|Verifying)Key::(?:<[^>]*>::)?" + _MADE, "ECDSA", SIGNATURE), r("rust", r"(?<![\w:])VerifyingKey::" + _MADE, "ECDSA", SIGNATURE, needs=_rust_import(r"(?:p256|p384|p521|k256)::(?:\{[^;]*)?ecdsa", "VerifyingKey")),
+    r("rust", r"\bed25519_dalek::(?:Signing|Verifying)Key::" + _MADE, "Ed25519", SIGNATURE), r("rust", r"(?<![\w:])VerifyingKey::" + _MADE, "Ed25519", SIGNATURE, needs=_rust_import("ed25519_dalek", "VerifyingKey")),
+    r("rust", r"(?<!\w)(?:pkcs1v15|pss)::(?:Blinded)?(?:Signing|Verifying)Key::(?:<[^>]*>::)?(?:new|random|" + _MADE.removeprefix("(?:"), "RSA", SIGNATURE, needs=re.compile(r"\brsa::")), r("rust", r"\bRsaP(?:rivate|ublic)Key::(?:try_from|decode|read_)\w*\(", "RSA", KEYS),
+    r("rust", r"(?<![\w:])(?:openssl::)?(?:sign::)?(?:Signer|Verifier)::new\w*\(", "RSA, ECDSA or Ed25519", SIGNATURE, needs=re.compile(r"\A(?![\s\S]*PKey::hmac\()[\s\S]*\bopenssl::(?:\{[^;]*)?\bsign\b")),      # the same class also makes HMACs
+    r("js", r"\b(ed25519|ed448|x25519|x448|secp256k1|schnorr|p256|p384|p521)\.getPublicKey(?:Async)?\(", "$1", KEYS, needs="@noble/"),
     # Ethereum wallets in TypeScript and Python, Noise handshakes, and key readers and builders of common token, SSH and PGP libraries
     r("js", _CALLED + r"(?:privateKeyToAccount|mnemonicToAccount|hdKeyToAccount|generatePrivateKey)\(", "secp256k1", SIGNATURE, needs=re.compile(r"['\"]viem/accounts['\"]")), r("python", r"\bkeys\.P(?:rivate|ublic)Key(?:\.from_\w+)?\(", "secp256k1", SIGNATURE, needs="eth_keys"),
     r("python js go rust java csharp", r"\bNoise_[A-Z][A-Z0-9]{0,3}(?:psk\d(?:\+psk\d)*)?_(25519|448)_", "X$1", SECRECY, needs="Noise_"),

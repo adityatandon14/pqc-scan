@@ -1011,3 +1011,26 @@ def test_the_same_words_without_the_library_are_left_alone(tmp_path, name, code)
     ("a.ts", "if (methodSignature.length > 64) {}"), ("a.py", "if len(function_signature) > 128: cut()"), ("A.java", "if (methodSignature.length() > 256) {}"), ("a.go", "if len(eventSignature) == 64 {}"),
 ])
 def test_the_signature_of_a_function_is_not_a_digital_signature(tmp_path, name, code): assert put(tmp_path, name, code)["breaks"] == []
+
+
+@pytest.mark.parametrize("name, code, algorithm, job", [
+    ("a.rs", "let sk = p256::SecretKey::from_slice(b)?;", "elliptic curve", "keys"), ("a.rs", "let pk = k256::PublicKey::from_sec1_bytes(b)?;", "elliptic curve", "keys"), ("a.rs", "let sk = p384::SecretKey::generate_from_rng(rng);", "elliptic curve", "keys"),
+    ("a.rs", "use p521::{EncodedPoint, SecretKey};\nlet sk = SecretKey::from_bytes(b)?;", "elliptic curve", "keys"), ("a.rs", "use p256::{\n    ecdh::EphemeralSecret,\n    PublicKey,\n};\nlet pk = PublicKey::from_sec1_bytes(b)?;", "elliptic curve", "keys"),
+    ("a.rs", "let sk = elliptic_curve::SecretKey::<p256::NistP256>::from_bytes(b)?;", "elliptic curve", "keys"), ("a.rs", "use p256::ecdh::EphemeralSecret;\nlet s = EphemeralSecret::generate_from_rng(&mut rng);", "ECDH", "secrecy"),
+    ("a.rs", "use elliptic_curve::ecdh::EphemeralSecret;\nlet s = EphemeralSecret::<C>::generate_from_rng(&mut rng);", "ECDH", "secrecy"),
+    ("a.rs", "let sk = bp256::r1::SecretKey::from_slice(b)?;", "elliptic curve", "keys"), ("a.rs", "use x25519_dalek::StaticSecret;\nlet s = StaticSecret::new();", "X25519", "secrecy"),
+    ("a.rs", "let vk = p256::ecdsa::VerifyingKey::from_sec1_bytes(b)?;", "ECDSA", "signature"), ("a.rs", "let sk = ecdsa::SigningKey::<NistP256>::generate();", "ECDSA", "signature"), ("a.rs", "use k256::ecdsa::VerifyingKey;\nlet vk = VerifyingKey::from_sec1_bytes(b)?;", "ECDSA", "signature"),
+    ("a.rs", "use ed25519_dalek::{Verifier, VerifyingKey};\nlet vk = VerifyingKey::from_bytes(b)?;", "Ed25519", "signature"), ("a.rs", "let sig = ed25519_dalek::SigningKey::try_from(self)?.sign(m);", "Ed25519", "signature"),
+    ("a.rs", "let s = rsa::pkcs1v15::SigningKey::<Sha256>::new(key);", "RSA", "signature"), ("a.rs", "use rsa::pss;\nlet v = pss::VerifyingKey::<Sha256>::new(key);", "RSA", "signature"), ("a.rs", "use rsa::RsaPublicKey;\nlet k = RsaPublicKey::try_from(spki)?;", "RSA", "keys"),
+    ("a.rs", "use openssl::sign::Signer;\nlet s = Signer::new(MessageDigest::sha256(), &key)?;", "RSA, ECDSA or Ed25519", "signature"), ("a.rs", "let v = openssl::sign::Verifier::new_without_digest(&key)?;", "RSA, ECDSA or Ed25519", "signature"),
+    ("a.ts", "import { secp256k1 } from '@noble/curves/secp256k1';\nconst p = secp256k1.getPublicKey(k);", "secp256k1", "keys"),
+])
+def test_rust_keys_written_with_their_full_path(tmp_path, name, code, algorithm, job): assert found(put(tmp_path, name, code)) == [(algorithm, job)]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.rs", "let pk = PublicKey::from_bytes(b)?;"), ("a.rs", "let pk = kyber1024::PublicKey::from_bytes(b)?;"), ("a.rs", "use slh_dsa::SigningKey;\nlet k = SigningKey::<Shake128s>::new(&mut rng);"), ("a.rs", "use p256::ecdsa::{Signature, VerifyingKey};"),
+    ("a.rs", "use openssl::sign::Signer;\nlet k = PKey::hmac(b)?;\nlet s = Signer::new(MessageDigest::sha256(), &k)?;"), ("a.rs", "let s = Signer::new(name);"), ("a.rs", "use mldsa::VerifyingKey;\nlet v = VerifyingKey::from_bytes(b)?;"),
+    ("a.ts", "const p = wallet.getPublicKey(k);"), ("a.rs", "fn key() -> p256::SecretKey { self.key }"),
+])
+def test_other_rust_keys_are_left_alone(tmp_path, name, code): assert found(put(tmp_path, name, code)) == []
