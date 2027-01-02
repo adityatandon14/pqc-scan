@@ -13,7 +13,7 @@ For false alarms, 100 random findings from the projects kept aside were read one
 
 ## Every rule added since then, and how each was checked
 
-Every rule added since then was checked the same way, on all of its new findings or a random sample. Four of those findings weren't real: a mention in API docs, a name in an error message, a cipher on a list to exclude, and a line that only handles ML-DSA keys.
+Every rule added since then was checked the same way, on all of its new findings or a random sample. Five of those findings weren't real: a mention in API docs, a name in an error message, a cipher on a list to exclude, a line that only handles ML-DSA keys, and a library's own definition of a function, which is now skipped.
 
 Key files that only say `PRIVATE KEY` or `PUBLIC KEY` are opened to see which algorithm they're for. There are 89 in those projects. OpenSSL gave the same answer for all 79 it could read. The rest are six ML-DSA keys, which that version doesn't know, and four locked with a password.
 
