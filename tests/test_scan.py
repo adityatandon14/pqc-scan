@@ -793,3 +793,21 @@ def test_cloud_key_services_and_more_commands(tmp_path, name, code, algorithm, j
     ("main.tf", '  key_type = "HASH"'), ("main.tf", '  key_type = "oct-HSM"'), ("t.yaml", "keyType: string"), ("t.yaml", "KeyAlgorithm: ML_DSA_65"), ("a.sh", "openssl cms -encrypt -secretkey $K -secretkeyid 01 -in a"), ("a.sh", "openssl enc -aes-256-cbc -in a"),
     ("a.sh", "vault write -f transit/keys/app type=aes256-gcm96"), ("a.sh", "vault write -f transit/keys/app type=ml-dsa"), ("a.sh", "curl --curves X25519MLKEM768 https://example.com"), ("a.py", "c.create_rsa_key('k')"), ("a.py", "crypt.RSASigner = None"), ("a.sh", "tar --curves x")])
 def test_settings_close_to_those_are_left_alone(tmp_path, name, code): assert [u for u in found(put(tmp_path, name, code)) if u[1] != "done"] == []
+
+
+@pytest.mark.parametrize("name, code, has, needs", [
+    ("a.ts", "if (!/^[0-9a-f]{128}$/i.test(signature)) throw new Error('bad')", 128, 6618), ("a.ts", "const SIGNATURE = /^0x[a-fA-F0-9]{130}$/", 130, 6618), ("a.py", "if not re.fullmatch(r'[0-9a-f]{128}', signature): raise ValueError", 128, 6618),
+    ("a.go", 'var signatureRe = regexp.MustCompile(`^[A-Za-z0-9+/]{86}==$`)', 86, 4412), ("a.java", '@Pattern(regexp = "^[0-9a-fA-F]{128}$") String signature;', 128, 6618)])
+def test_a_pattern_that_fixes_the_signature_length(tmp_path, name, code, has, needs): assert [(b.what, b.has, b.needs) for b in put(tmp_path, name, code)["breaks"]] == [("code expects the old signature length", has, needs)]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.ts", "if (!/^[0-9a-f]{64}$/.test(signature)) throw 1"), ("a.ts", "const id = /^[0-9a-f]{128}$/"), ("a.ts", "// signature\nconst commit = /^[0-9a-f]{128}$/"), ("a.ts", "const signature = crypto.createHmac('sha512', k).digest('hex');\nif (!/^[0-9a-f]{128}$/.test(signature)) throw 1"),
+    ("a.ts", "const webhookSignature = /^[0-9a-f]{128}$/"), ("a.ts", "const signature = /^[0-9a-f]{128,}$/"), ("nginx.conf", "proxy_buffer_size 16k;"), ("nginx.conf", "proxy_buffers 4 4k;"), ("uwsgi.ini", "[uwsgi]\nbuffer-size = 32768"), ("my.cnf", "[mysqld]\nsort-buffer-size = 4096")])
+def test_patterns_and_buffers_that_still_fit(tmp_path, name, code): assert put(tmp_path, name, code)["breaks"] == []
+
+
+@pytest.mark.parametrize("name, code, what", [
+    ("nginx.conf", "proxy_buffer_size 4k;", "response header buffer is smaller than one signed token"), ("nginx.conf", "  fastcgi_buffer_size 4096;", "response header buffer is smaller than one signed token"),
+    ("uwsgi.ini", "[uwsgi]\nbuffer-size = 4096", "request header limit is smaller than one signed token")])
+def test_header_buffers_in_nginx_and_uwsgi(tmp_path, name, code, what): assert [(b.what, b.has) for b in put(tmp_path, name, code)["breaks"]] == [(what, 4096)]

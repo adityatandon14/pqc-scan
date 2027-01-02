@@ -184,6 +184,9 @@ def breaks(lines: list[str], lang: str, path: str, test: bool) -> list[Break]:
             add(n, "code expects the old signature length", int(m[2]), sizes.ML_DSA_65["signature"])
         elif lang in rules.CUT_FROM and (m := re.search(rules.CUT_FROM[lang], line)) and rules.cut_size(*m.groups()[1:]) == 64 and not rules.NOT_SIG.search(m[1]):
             add(n, "code expects the old signature length", 64, sizes.ML_DSA_65["signature"])
+        elif lang in rules.LENGTH_CHECKS and not any(b.line == n for b in out) and re.search(r"(?<![a-z])sig(?:nature)?|[a-z]Sig(?:nature)?", line, re.I) and (m := rules.FIXED_PATTERN.search(line)) and not rules.NOT_SIG.search(line) and not rules.NOT_PUBLIC_KEY.search(line) and not macs & set(re.findall(r"\w+", line.lower())):
+            hexed = not re.search(r"[g-zG-Z+/_]|\\w", m[1].replace("a-f", "").replace("A-F", ""))
+            add(n, "code expects the old signature length", int(m[2]), sizes.ML_DSA_65["signature"] * 2 if hexed else sizes.need("signature"))
         if lang in rules.HEADER_LIMITS_IN_CODE and (m := re.search(rules.HEADER_LIMITS_IN_CODE[lang], line)) and int(m[1]) < sizes.need("token"):
             add(n, "request header limit is smaller than one signed token", int(m[1]), sizes.need("token"))
         if lang in rules.BUFFERS and (m := re.search(rules.BUFFERS[lang], line)) and 32 < int(m[m.lastindex]) < sizes.ML_DSA_65["signature"] and not rules.NOT_SIG.search(m[0]):
@@ -191,10 +194,10 @@ def breaks(lines: list[str], lang: str, path: str, test: bool) -> list[Break]:
         if lang in ("python", "js", "java", "go") and rules.COOKIE.search(line):
             add(n, "signed token in a cookie (browsers stop at 4,096 bytes)", 4096, sizes.need("token"))
         if lang == "config":
-            for pattern in rules.HEADER_LIMITS:
-                if m := re.search(pattern, line, re.I):
+            for pattern, what in [(p, "request header limit") for p in rules.HEADER_LIMITS] + [(rules.RESPONSE_BUFFER, "response header buffer")]:
+                if m := re.search(pattern, line, 0 if pattern is rules.RESPONSE_BUFFER else re.I):
                     limit = int(m[1]) * {"k": 1024, "m": 1024 ** 2}.get(m[2].lower(), 1)
-                    if limit < sizes.need("token"): add(n, "request header limit is smaller than one signed token", limit, sizes.need("token"))
+                    if limit < sizes.need("token"): add(n, f"{what} is smaller than one signed token", limit, sizes.need("token"))
     if lang in rules.SCHEMA_LIMITS and "maxLength" in (text := "\n".join(lines)):
         for kind, name in rules.NAMES.items():
             for m in re.finditer(rules.SCHEMA_LIMITS[lang].replace("{name}", name), text, re.M):

@@ -318,6 +318,9 @@ def cut_size(start: str, end: str | None, size: str | None) -> int:
     if end: return int(end) - int(start) if start.isdigit() else 0
     return -int(start) if re.fullmatch(r"-\d+", start) else 0
 BUFFERS = {"rust": r"\b(\w*sig(?:nature)?)\s*(?::\s*&?(?:mut\s+)?\[u8;|=\s*\[0(?:u8)?;)\s*(\d+)\s*\]", "js": r"\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*=\s*(?:new\s+Uint8Array|Buffer\.alloc(?:Unsafe)?)\(\s*(\d+)\s*\)", "go": r"\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*(?:\s|:?=)\s*\[(\d+)\]byte|\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*:?=\s*make\(\[\]byte,\s*(\d+)\)", "java": r"\bbyte\s*\[\]\s*(\w*(?:[sS]ig|[sS]ignature)\w*)\s*=\s*new\s+byte\s*\[\s*(\d+)\s*\]"}
-HEADER_LIMITS = [r"\blarge_client_header_buffers\s+\d+\s+(\d+)([km]?)", r"max-http-(?:request-)?header-size\s*[:=]\s*['\"]?(\d+)\s*([km]?)", r"^\s*LimitRequestFieldSize\s+(\d+)()", r"maxHttpHeaderSize\s*=\s*\"(\d+)([km]?)\""]
+# /^[0-9a-f]{128}$/ next to a signature. 64 hex characters is left out, because that's usually an HMAC.
+FIXED_PATTERN = re.compile(r"\[((?:0-9|a-f|A-F|a-z|A-Z|\\?[-+/_=]|\\w|\\d)+)\]\{(86|87|88|96|128|130|132)\}")
+RESPONSE_BUFFER = re.compile(r"^\s*(?:proxy|fastcgi|uwsgi|scgi|grpc)_buffer_size\s+(\d+)([km]?)\s*;", re.I)
+HEADER_LIMITS = [r"\blarge_client_header_buffers\s+\d+\s+(\d+)([km]?)", r"max-http-(?:request-)?header-size\s*[:=]\s*['\"]?(\d+)\s*([km]?)", r"^\s*LimitRequestFieldSize\s+(\d+)()", r"maxHttpHeaderSize\s*=\s*\"(\d+)([km]?)\"", r"^\s*buffer-size\s*=\s*(\d+)()\s*$"]
 HEADER_LIMITS_IN_CODE = {"js": r"\bmaxHeaderSize\s*:\s*(\d+)\b(?!\s*[*<])", "go": r"\bMaxHeaderBytes\s*[:=]\s*(\d+)\b(?!\s*[*<])"}
 COOKIE = re.compile(r"(?:set_cookie|setCookie|res\.cookie|cookies\(?\)?\.set)\(.*\b(?:\w*jwt\w*|(?:access|id|auth|session)_?token)\b", re.I)
