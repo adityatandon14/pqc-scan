@@ -4,6 +4,8 @@
 
 **Someone can record your encrypted traffic today and read it once quantum computers can break it. Do you know which lines of your code let them?**
 
+![pqc-scan lists the columns and cookies that are too small, then what to replace first](docs/demo.svg)
+
 Large quantum computers will break the encryption most software uses. Nobody has built one big enough yet, but recorded data can wait. NIST has set the dates: RSA, ECDSA, EdDSA and Diffie-Hellman are deprecated after 2030 and not allowed after 2035 ([NIST IR 8547](https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8547.pdf)).
 
 **The part that catches people out: the fix breaks things too.** A signature goes from 64 bytes to 3,309. Your database column, your cookie and your header limit were all built for the small one. Auth.js, a popular login library, keeps its login tokens in a MySQL column of 2,048 characters. One new signature needs 4,412.
@@ -26,7 +28,7 @@ git clone https://github.com/adityatandon14/pqc-scan && cd pqc-scan
 python -m pqc_scan example/shop
 ```
 
-Then swap `example/shop` for your own folder. No dependencies. Python 3.10 or newer. This is the output for the example:
+Then swap `example/shop` for your own folder. Or install it with `pip install git+https://github.com/adityatandon14/pqc-scan` and run `pqc-scan your-folder`. No dependencies. Python 3.10 or newer. This is the output for the example:
 
 ```
 4 files read. 5 uses of encryption that quantum computers break. 5 places that won't fit the replacement.
