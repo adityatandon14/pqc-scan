@@ -38,6 +38,9 @@ def text(result: dict, tests: bool = False, most: int = 5) -> str:
         out[1:1] = [f"{count(hidden, 'more finding is', 'more findings are')} in test, example or documentation folders. Add --tests to see {'it' if hidden == 1 else 'them'}."]
     if unread := result["unread"]:
         out[1:1] = [f"{count(len(unread), 'file was', 'files were')}n't read (over 2 MB, or no permission): {', '.join(unread[:most])}{f' and {len(unread) - most} more' if len(unread) > most else ''}."]
+    if other := result["unsupported"]:
+        names = ", ".join(f"{name} ({count(n, 'file', 'files')})" for name, n in other.items())
+        out[1:1] = [f"Not checked, because pqc-scan can't read these languages yet: {names}."]
     if breaks:
         out += ["FIX BEFORE YOU SWITCH: the new values are bigger, and these places assume the old size", ""]
         for (what, has, needs), items in _group(breaks, lambda b: (b.what, b.has, b.needs)):

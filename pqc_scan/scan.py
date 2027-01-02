@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import os
 import re
+from collections import Counter
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -35,8 +36,8 @@ def strip_comments(text: str, lang: str) -> list[str]:
     elif lang == "sql":
         token = re.compile(r"'(?:''|[^'])*'|--[^\n]*|/\*.*?\*/", re.S)
         text = token.sub(lambda m: re.sub(r"[^\n]", " ", m[0]) if m[0][0] in "-/" else m[0], text)
-    elif lang == "config":
-        text = re.sub(r"(?s)<!--.*?-->", lambda m: re.sub(r"[^\n]", " ", m[0]), text)
+    elif lang in ("config", "shell"):
+        if lang == "config": text = re.sub(r"(?s)<!--.*?-->", lambda m: re.sub(r"[^\n]", " ", m[0]), text)
         text = re.sub(r"(?m)^[ \t]*[#;][^\n]*", "", text)
         token = re.compile(r"\"(?:\\.|[^\"\\\n])*\"|'[^'\n]*'|(?<=[ \t])#[^\n]*")      # a # after a space starts a comment, unless it's in quotes
         text = token.sub(lambda m: "" if m[0][0] == "#" else m[0], text)
@@ -56,6 +57,7 @@ def is_prose(line: str, at: int, strict: bool = False) -> bool:
     return False
 
 
+SAYS = re.compile(r"\s*(?:echo|printf|log\w*|info|warn\w*|die|fail|error)\b(?!.*[|>])")      # a message on screen, unless it's piped into something
 SWITCHED_OFF = re.compile(r"exclu|insecure|disab|weak|deny|denied|block|forbid|banned|unsupported|disallow", re.I)
 
 
@@ -74,18 +76,21 @@ def list_around(lines: list[str], n: int, most: int = 60) -> tuple[str, str]:
 def uses(lines: list[str], lang: str, path: str, test: bool) -> list[Use]:
     out, text = [], "\n".join(lines)
     active = [rule for rule in rules.RULES if lang in rule.langs and rule.needs in text]
+    joined = set()                                                          # what the line before already reported from this one
     for n, line in enumerate(lines, 1):
-        seen, first, own = set(), len(out), len(line)
-        if lang in ("java", "js") and line.rstrip().endswith("(") and n < len(lines): line = line.rstrip() + lines[n].strip()      # the name is often on the next line
+        seen, first, own = joined, len(out), len(line); joined = set()
+        if lang in ("java", "js") and line.rstrip().endswith("(") and n < len(lines): line = line.rstrip() + lines[n].strip(); joined = seen      # the name is often on the next line
         for rule in active:
             for m in rule.pattern.finditer(line):
                 if m.start() >= own: continue
-                if lang != "json" and is_prose(line, m.start(1) if m.groups() and m[1] else m.start(), rule.job == rules.DONE):
+                if lang == "shell" and SAYS.match(line): continue
+                if lang not in ("json", "shell") and is_prose(line, m.start(1) if m.groups() and m[1] else m.start(), rule.job == rules.DONE):
                     continue
                 if rule.job == rules.SECRECY and lang in ("go", "java", "js", "python") and re.search(r"TLS_|DHE|tls\.", m[0]):
                     opens, whole = list_around(lines, n)
                     if SWITCHED_OFF.search(opens) or ("tls.C" in m[0] or "tls.X" in m[0]) and "MLKEM" in whole: continue      # turned off, or already paired with ML-KEM
                 name = rule.algorithm.replace("$1", m.group(1).strip() if m.groups() else "")
+                if lang in ("shell", "config", "go"): name = rules.SPELLING.get(name, name)
                 if rule.job == rules.SECRECY and re.search(r"mlkem|ml-kem|sntrup", name, re.I):
                     continue                                            # a hybrid list: the DONE rule reports it
                 if (name, rule.job) not in seen:
@@ -167,6 +172,7 @@ def is_test(path: str) -> bool:
 
 def language(name: str) -> str | None:
     if re.fullmatch(r"(?:[\w.-]+)?\.env(?:\.[\w.-]+)?|sshd?_config", name): return "config"
+    if re.fullmatch(r"(?:Dockerfile|Containerfile)(?:\.[\w.-]+)?", name): return "shell"
     if re.fullmatch(r"id_(?:rsa|dsa|ecdsa|ed25519)|ssh_host_\w+_key", name): return "pem"
     return rules.LANGUAGE.get(Path(name).suffix.lower())
 
@@ -177,11 +183,12 @@ def read(path: Path) -> str:
 
 
 def scan(root: str | Path) -> dict:
-    root = Path(root); found, broken, unread, files = [], [], [], 0
+    root = Path(root); found, broken, unread, unsupported, files = [], [], [], Counter(), 0
     if not root.exists(): raise FileNotFoundError(root)
     paths = [root] if root.is_file() else [Path(d, f) for d, dirs, names in os.walk(root) for f in sorted(names) if not (dirs.__setitem__(slice(None), sorted(x for x in dirs if x not in SKIP)))]
     for p in paths:
         lang = language(p.name)
+        if not lang and (other := rules.UNSUPPORTED.get(p.suffix.lower())) and not p.is_symlink(): unsupported[other] += 1
         if not lang or p.is_symlink() or ".min." in p.name or re.search(r"(?:^|[._-])(?:messages|i18n|locale)", p.name): continue
         rel = p.name if root.is_file() else p.relative_to(root).as_posix(); test = is_test(rel)
         try: content = None if p.stat().st_size > MAX_BYTES else read(p)
@@ -190,7 +197,7 @@ def scan(root: str | Path) -> dict:
         files += 1; lines = strip_comments(content, lang)
         if lang == "pem": found += key_files(lines, rel, test)
         found += uses(lines, lang, rel, test); broken += breaks(lines, lang, rel, test)
-    return {"root": str(root), "files": files, "uses": found, "breaks": broken, "unread": unread}
+    return {"root": str(root), "files": files, "uses": found, "breaks": broken, "unread": unread, "unsupported": dict(unsupported.most_common())}
 
 
 def as_dict(r: dict) -> dict:

@@ -12,7 +12,10 @@ from dataclasses import dataclass
 SECRECY, SIGNATURE, KEYS, DONE = "secrecy", "signature", "keys", "done"
 CODE = {".py": "python", ".java": "java", ".kt": "java", ".scala": "java", ".js": "js", ".mjs": "js", ".cjs": "js", ".jsx": "js", ".ts": "js", ".mts": "js", ".tsx": "js", ".go": "go"}
 CONFIG = {".conf": "config", ".cnf": "config", ".yml": "config", ".yaml": "config", ".tf": "config", ".properties": "config", ".toml": "config", ".ini": "config", ".xml": "config"}
-OTHER = {".sql": "sql", ".prisma": "prisma", ".json": "json", ".pem": "pem", ".crt": "pem", ".key": "pem", ".cer": "pem"}
+OTHER = {".sql": "sql", ".prisma": "prisma", ".json": "json", ".pem": "pem", ".crt": "pem", ".key": "pem", ".cer": "pem", ".sh": "shell", ".bash": "shell", ".zsh": "shell", ".dockerfile": "shell"}
+# Code it can't read yet. The report says so, because "0 uses" would look like good news.
+UNSUPPORTED = {".cs": "C#", ".rs": "Rust", ".rb": "Ruby", ".php": "PHP", ".swift": "Swift", ".m": "Objective-C", ".c": "C or C++", ".cc": "C or C++", ".cpp": "C or C++", ".cxx": "C or C++", ".h": "C or C++", ".hpp": "C or C++",
+               ".ex": "Elixir", ".exs": "Elixir", ".erl": "Erlang", ".dart": "Dart", ".vue": "Vue", ".svelte": "Svelte", ".ps1": "PowerShell", ".vb": "Visual Basic", ".pl": "Perl", ".groovy": "Groovy"}
 LANGUAGE = {**CODE, **CONFIG, **OTHER}
 
 
@@ -112,11 +115,29 @@ RULES = [
     r("json", r"\"kty\"\s*:\s*\"(RSA|EC)\"", "$1", KEYS), r("json", r"\"crv\"\s*:\s*\"(Ed25519|Ed448)\"", "$1", SIGNATURE), r("json", r"\"crv\"\s*:\s*\"(X25519|X448)\"", "$1", SECRECY),
     r("json", r"\"(RSA-OAEP(?:-\d+)?|RSA1_5|ECDH-ES(?:\+A\d+KW)?)\"(?!\s*:)", "$1", SECRECY),
     r("json", r"\"(ML-DSA-\d+|ML-KEM-\d+)\"(?!\s*:)", "$1", DONE),
+    # Cloud key services: AWS KMS and Google Cloud KMS, in code or in settings
+    r("python java js go config json", r"(?<![\w-])['\"]?(RSAES_OAEP_SHA_(?:1|256))\b", "$1", SECRECY, needs="RSAES_OAEP"),
+    r("python java js go config json", r"(?<![\w-])['\"]?(RSASSA_(?:PSS|PKCS1_V1_5)_SHA_\d{3}|ECDSA_SHA_\d{3}|ED25519_SHA_512)\b", "$1", SIGNATURE, needs="_SHA_"),
+    r("python java js go config json", r"\b(?:KeySpec|CustomerMasterKeySpec|KeyPairSpec|key_spec|keySpec)(?:['\"]?\s*[:=]\s*['\"]?|\.)(RSA_\w+)", "$1", KEYS, needs="RSA_"),
+    r("python java js go config json", r"\b(?:KeySpec|CustomerMasterKeySpec|KeyPairSpec|key_spec|keySpec)(?:['\"]?\s*[:=]\s*['\"]?|\.)(ECC_\w+)", "$1", KEYS, needs="ECC_"),
+    r("python java js go", r"['\"._]((?:RSA|EC)_SIGN_\w*\d\w*)\b", "$1", SIGNATURE, needs="_SIGN_"), r("python java js go", r"['\"._](RSA_DECRYPT_OAEP_\w+)\b", "$1", SECRECY, needs="RSA_DECRYPT"),
+    r("go", r"\btypes\.SigningAlgorithmSpec(Ecdsa|Rsassa)\w+", "$1", SIGNATURE, needs="SigningAlgorithmSpec"), r("go", r"\btypes\.(?:KeySpec|CustomerMasterKeySpec|DataKeyPairSpec)(Rsa|Ecc)\w+", "$1", KEYS, needs="Spec"),
+    # A Java signature name kept in a constant, and passkeys, which name their algorithm by number
+    r("java", r"\"(SHA\d+with(?:RSA|ECDSA|DSA)(?:andMGF1)?)\"", "$1", SIGNATURE, needs="with"),
+    r("js", r"\balg['\"]?\s*:\s*-7\b", "ES256 passkey", SIGNATURE, needs="alg"), r("js", r"\balg['\"]?\s*:\s*-257\b", "RS256 passkey", SIGNATURE, needs="alg"), r("js", r"\balg['\"]?\s*:\s*-8\b", "EdDSA passkey", SIGNATURE, needs="alg"),
+    # Keys made on the command line, in scripts, Dockerfiles and CI settings
+    r("shell config", r"\bopenssl\s+gen(rsa)\b", "RSA", KEYS, needs="openssl"), r("shell config", r"\s-newkey\s+['\"]?(rsa|dsa|ec|ed25519)\b", "$1", KEYS, re.I, needs="-newkey"),
+    r("shell config", r"\bgenpkey\b.*\s-algorithm\s+['\"]?(RSA(?:-PSS)?|EC|DSA|ED25519|ED448|X25519|X448|DH)\b", "$1", KEYS, re.I, needs="genpkey"),
+    r("shell config", r"\bopenssl\s+ecparam\b.*\s-genkey\b", "elliptic curve", KEYS, needs="ecparam"), r("shell config", r"\bopenssl\s+dhparam\b", "Diffie-Hellman", SECRECY, needs="dhparam"),
+    r("shell config", r"\bssh-keygen\b.*\s-t\s*['\"]?(rsa|dsa|ecdsa|ed25519)\b", "$1", KEYS, re.I, needs="ssh-keygen"), r("shell config", r"\s-keyalg\s+['\"]?(RSA|EC|DSA|Ed25519)\b", "$1", KEYS, re.I, needs="-keyalg"),
+    r("shell config", r"--(?:key-spec|customer-master-key-spec)[\s=]+['\"]?((?:RSA|ECC)_\w+)", "$1", KEYS, needs="key-spec"),
+    r("shell", r"['\"=:\s,](RS256|RS384|RS512|PS256|PS384|PS512|ES256|ES384|ES512|ES256K|EdDSA)(?=['\"\s,;]|$)", "$1 token", SIGNATURE),
     # Already quantum-safe
-    r("python java js go config", r"\b(ML-KEM-?\d*|MLKEM\d+|X25519MLKEM768|mlkem768x25519\S*|sntrup761x25519\S*)\b", "$1", DONE, re.I),
-    r("python java js go config", r"\b(ML-DSA-?\d*|MLDSA\d+|SLH-DSA[-\w]*)\b", "$1", DONE, re.I),
+    r("python java js go config shell", r"\b(ML-KEM-?\d*|MLKEM\d+|X25519MLKEM768|mlkem768x25519\S*|sntrup761x25519\S*)\b", "$1", DONE, re.I),
+    r("python java js go config shell", r"\b(ML-DSA-?\d*|MLDSA\d+|SLH-DSA[-\w]*)\b", "$1", DONE, re.I),
 ]
 
+SPELLING = {"rsa": "RSA", "Rsa": "RSA", "Rsassa": "RSA", "ecdsa": "ECDSA", "Ecdsa": "ECDSA", "dsa": "DSA", "ed25519": "Ed25519", "ec": "elliptic curve", "EC": "elliptic curve", "Ecc": "elliptic curve"}      # one name for each, so the report counts them together
 NAMES = {"signature": r"(?:\w*_)?(?:signature|sig)(?:_\w+)?|\w*[sS]ignature", "public key": r"(?:\w*_)?(?:public_?key|pub_?key)(?:_\w+)?|\w*[pP]ublicKey", "token": r"(?:\w*_)?(?:jwt|access_token|id_token|auth_token)|\w*(?:Jwt|AccessToken|IdToken|AuthToken)"}
 # Names that say the value is an HMAC or a hash. Quantum computers don't break those, so their columns can stay.
 NOT_PUBLIC_KEY = re.compile(r"hmac|webhook|e?mail_?signature|hash|digest|checksum|(?:token|code|cookie|session|url|request|challenge)_?signature", re.I)
@@ -143,6 +164,8 @@ COLUMNS = [
 INPUT_LIMITS = [
     (("python",), r"\b({name})\b\s*:[^=]+=\s*Field\((?:(?!Field\().)*?max_length\s*=\s*(\d+)"),
     (("js",), r"\b({name})\b\s*:\s*z\.string\(\)(?:\.\w+\([^()]*\))*?\.(?:max|length)\(\s*(\d+)"),
+    (("go",), r"\b({name})\s+\*?(?:string|\[\]byte)\s+`[^`]*\b(?:validate|binding):\"[^\"]*\b(?:len|max|lte)=(\d+)"),
+    (("sql",), r"\b(?:octet_|char_|character_)?len(?:gth)?\(\s*[\"`\[]?({name})[\"`\]]?\s*\)\s*(?:<=|=|<)\s*(\d+)"),
     (("js",), r"\b({name})\b\s*:\s*\{[^{}]*\bmax[lL]ength\s*:\s*(\d+)"),
 ]
 # The same in an API schema: "signature": {"type": "string", "maxLength": 128}, or the YAML version over several lines

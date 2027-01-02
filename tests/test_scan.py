@@ -445,3 +445,37 @@ def test_reads_what_a_list_over_several_lines_is_for(tmp_path, code): assert [u 
     ("c := &tls.Config{\n\tCurvePreferences: []tls.CurveID{\n\t\ttls.X25519,\n\t\ttls.CurveP256,\n\t},\n}\nd := tls.X25519MLKEM768", 2),      # the safe one is somewhere else
 ])
 def test_a_list_that_is_in_use_still_counts(tmp_path, code, count): assert len([u for u in found(put(tmp_path, "a.go", code)) if u[1] == "secrecy"]) == count
+
+
+@pytest.mark.parametrize("name, code, algorithm, job", [
+    ("make.sh", "openssl genrsa -out key.pem 2048", "RSA", "keys"), ("make.sh", "openssl req -x509 \\\n  -newkey rsa:4096 -keyout k.pem", "RSA", "keys"),
+    ("make.sh", 'echo "$PASS" | openssl genrsa -out k.pem', "RSA", "keys"), ("make.sh", "openssl genpkey -out k.pem -algorithm ed25519", "Ed25519", "keys"),
+    ("make.sh", "openssl ecparam -name prime256v1 -genkey", "elliptic curve", "keys"), ("make.sh", "openssl dhparam -out dh.pem 2048", "Diffie-Hellman", "secrecy"),
+    ("Dockerfile", 'RUN ssh-keygen -t rsa -b 4096 -N "" -f /key', "RSA", "keys"), ("Dockerfile.prod", "RUN keytool -genkeypair -keyalg RSA", "RSA", "keys"),
+    ("ci.yml", "  - run: openssl genrsa -out k.pem 2048", "RSA", "keys"), ("make.sh", "export JWT_ALG=RS256", "RS256 token", "signature"),
+    ("make.sh", "aws kms create-key --key-spec ECC_NIST_P256", "ECC_NIST_P256", "keys"), ("stack.yml", "      KeySpec: RSA_2048", "RSA_2048", "keys"),
+    ("a.py", 'kms.sign(KeyId=k, Message=m, SigningAlgorithm="RSASSA_PKCS1_V1_5_SHA_256")', "RSASSA_PKCS1_V1_5_SHA_256", "signature"),
+    ("a.py", 'kms.encrypt(KeyId=k, Plaintext=p, EncryptionAlgorithm="RSAES_OAEP_SHA_256")', "RSAES_OAEP_SHA_256", "secrecy"),
+    ("a.ts", "new CreateKeyCommand({ KeySpec: KeySpec.RSA_2048 })", "RSA_2048", "keys"), ("a.go", "SigningAlgorithm: types.SigningAlgorithmSpecEcdsaSha256,", "ECDSA", "signature"),
+    ("a.go", "alg := kmspb.CryptoKeyVersion_RSA_SIGN_PKCS1_2048_SHA256", "RSA_SIGN_PKCS1_2048_SHA256", "signature"),
+    ("A.java", 'static final String ALG = "SHA256withECDSA";', "SHA256withECDSA", "signature"), ("a.ts", 'pubKeyCredParams: [{ alg: -7, type: "public-key" }]', "ES256 passkey", "signature"),
+    ("make.sh", "openssl genpkey -algorithm ML-DSA-65 -out k.pem", "ML-DSA-65", "done")])
+def test_finds_keys_made_by_scripts_and_cloud_services(tmp_path, name, code, algorithm, job): assert found(put(tmp_path, name, code)) == [(algorithm, job)]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("make.sh", "# openssl genrsa is the old way"), ("make.sh", 'echo "run openssl genrsa to make a key"'), ("make.sh", "ssh-keygen -lf key.pub"), ("make.sh", "openssl rand -hex 32"),
+    ("stack.yml", "      KeySpec: SYMMETRIC_DEFAULT"), ("a.ts", "const x = { alg: -70 }"), ("a.ts", 'new CreateKeyCommand({ KeySpec: "HMAC_256" })')])
+def test_leaves_other_commands_and_keys_alone(tmp_path, name, code): assert found(put(tmp_path, name, code)) == []
+
+
+@pytest.mark.parametrize("name, code, has", [
+    ("a.sql", "ALTER TABLE t ADD CHECK (octet_length(signature) = 64);", [64]), ("a.sql", 'ALTER TABLE t ADD CHECK (length("signature") <= 128);', [128]),
+    ("a.go", 'Signature string `json:"signature" validate:"required,len=128"`', [128]), ("a.go", 'Signature string `binding:"max=128"`', [128]),
+    ("a.sql", "CHECK (length(signature) > 0)", []), ("a.sql", "CHECK (length(signature_hash) = 64)", []), ("a.go", 'Signature string `validate:"required,min=64"`', [])])
+def test_length_rules_in_sql_and_go_tags(tmp_path, name, code, has): assert [b.has for b in put(tmp_path, name, code)["breaks"]] == has
+
+
+def test_says_which_languages_it_could_not_read(tmp_path):
+    (tmp_path / "P.cs").write_text("var k = RSA.Create(2048);"); (tmp_path / "m.rs").write_text("fn main() {}"); (tmp_path / "n.rs").write_text("")
+    text = report.text(scan(tmp_path)); assert "0 uses" in text and "can't read these languages yet: Rust (2 files), C# (1 file)" in text
