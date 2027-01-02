@@ -88,6 +88,7 @@ def uses(lines: list[str], lang: str, path: str, test: bool) -> list[Use]:
     joined = set()                                                          # what the line before already reported from this one
     for n, line in enumerate(lines, 1):
         seen, first, own = joined, len(out), len(line); joined = set()
+        if not line or line.isspace(): continue
         if lang in ("java", "js", "csharp") and line.rstrip().endswith("(") and n < len(lines): line = line.rstrip() + lines[n].strip(); joined = seen      # the name is often on the next line
         shown = line
         if lang in ("shell", "config") and line.rstrip().endswith("\\"):      # a command that carries on below
@@ -176,6 +177,9 @@ def looked_up_by(text: str) -> list[tuple[int, int]]:
     return out
 
 
+SIZED = re.compile(r"sig|key|jwt|token|column|field|cookie|header|buffer", re.I)      # every size rule needs one of these in the line, so the rest can be skipped
+
+
 def breaks(lines: list[str], lang: str, path: str, test: bool) -> list[Break]:
     out, keyed = [], looked_up_by("\n".join(lines)) if lang == "sql" else []
     whole = "\n".join(lines).lower()
@@ -186,6 +190,7 @@ def breaks(lines: list[str], lang: str, path: str, test: bool) -> list[Break]:
         needs = sizes.need(kind, raw)
         if has < needs and not rules.NOT_PUBLIC_KEY.search(name) and not rules.DESCRIBES.search(name) and not (kind == "signature" and (re.search(r"primary key|unique", rest, re.I) or any(a <= n <= b for a, b in keyed))): add(n, f"{kind} {what}", has, needs)
     for n, line in enumerate(lines if lang != "json" else [], 1):
+        if not SIZED.search(line): continue
         named = re.search(r"sig|key|jwt|token|column|(?:add|alter)field", line, re.I)
         own = len(line); call = whole_call(lines, n) if named and lang in ("python", "js", "csharp") else line
         for kind, name in rules.NAMES.items() if named else ():

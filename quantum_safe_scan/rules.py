@@ -46,6 +46,7 @@ _CALLED = r"(?<![\w.$])(?<!function )"
 _MADE = r"(?:from|try_from|generate|try_generate|random|read_pkcs8)\w*\("
 def _rust_import(library: str, name: str) -> re.Pattern: return re.compile(rf"\buse\s+{library}::[^;]*\b{name}\b(?!\s+as\b)")
 
+ANY_KEY = "key, type not in the code"
 _XML = "python java js go csharp rust config json"
 
 
@@ -282,6 +283,13 @@ RULES = [
     r("rust", r"(?<!fn )\bgenerate_simple_self_signed\(", "elliptic curve", KEYS, needs="rcgen"), r("rust", r"\bSecretKey::generate\(", "X25519", SECRECY, needs="crypto_box"),
     r("python", r"\.gen_key_input\(.*\bkey_type\s*=\s*['\"](RSA|DSA|ECDSA|EDDSA)['\"]", "$1", KEYS, needs="gnupg"), r("python", r"\bPGPKey\.new\(", "OpenPGP", KEYS, needs="pgpy"),
     r("java", r"\b(Rsa|Ec)JwkGenerator\.generateJwk\(", "$1", KEYS, needs="jose4j"), r("java", r"\bAlgorithmIdentifiers\.(RSA|ECDSA)_(?:PSS_)?USING_\w+", "$1", SIGNATURE, needs="jose4j"), r("java", r"\bnew\s+(RSA|EC)Key\.Builder\(", "$1", KEYS, needs="nimbusds"),
+    # A key read from a file or a setting. The code doesn't say which kind it is, but all of these are public-key keys
+    r("python", r"(?<!def )(?<!\w)load_(?:pem|der|ssh)_(?:private|public)_key\(", ANY_KEY, KEYS, needs="cryptography"), r("go", r"\bx509\.Parse(?:PKCS8PrivateKey|PKIXPublicKey)\(", ANY_KEY, KEYS),
+    r("js", r"\b\w*[cC]rypto\w*\.create(?:Private|Public)Key\(", ANY_KEY, KEYS, needs=NODE_CRYPTO), *(r("js", _CALLED + name + r"\(", ANY_KEY, KEYS, needs=from_node(name)) for name in ("createPrivateKey", "createPublicKey")),
+    r("js", r"(?<!function )(?<![\w$])import(?:PKCS8|SPKI)\((?!.*['\"](?:RS|PS|ES|RSA-|ECDH|Ed)[\w-]*['\"])", ANY_KEY, KEYS, needs=re.compile(r"['\"]jose(?:/[\w/-]+)?['\"]")),
+    r("rust", r"\bPKey::(?:private|public)_key_from_\w+\(", ANY_KEY, KEYS),
+    # Signed email (DKIM) and signed files
+    r("shell config", r"(?:^|[\s(`;|&])opendkim-genkey\b", "RSA", SIGNATURE), r("config", r"^[^#]*\b(?:key_?type|algorithm|alg|algo|a)['\"]?\s*[:=]\s*['\"]?(rsa|ed25519)-sha256\b", "$1", SIGNATURE, re.I), r("shell config", r"(?:^|[\s(`;|&])minisign\s(?:[^|;&]*\s)?-[a-zA-Z]{0,3}G\b", "Ed25519", SIGNATURE),
     # Already quantum-safe
     r("python java js go csharp rust config shell", r"\b(ML-KEM-?\d*|MLKEM\d+|X25519MLKEM768|mlkem768x25519\S*|sntrup761x25519\S*)\b", "$1", DONE, re.I),
     r("python", r"\b(MLKEM\d+|MLDSA\d+)P(?:rivate|ublic)Key\.(?:generate|from_\w+)\(", "$1", DONE),

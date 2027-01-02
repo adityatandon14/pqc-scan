@@ -1057,3 +1057,40 @@ def test_csharp_and_java_libraries(tmp_path, name, code, algorithm, job): assert
     ("A.java", 'import com.google.crypto.tink.*;\nvar t = KeyTemplates.get("AES256_GCM");'), ("A.java", "import org.web3j.crypto.Hash;\nvar h = Hash.sha3(b);"), ("A.java", "var k = KeyPair.genKeyPair(x);"),
 ])
 def test_the_rest_of_those_libraries_is_left_alone(tmp_path, name, code): assert found(put(tmp_path, name, code)) == []
+
+
+ANY_KEY = ("key, type not in the code", "keys")
+
+
+@pytest.mark.parametrize("name, code, expected", [
+    ("a.py", "from cryptography.hazmat.primitives import serialization\nk = serialization.load_pem_private_key(d, password=None)\ns = k.sign(m)", ANY_KEY),
+    ("a.py", "from cryptography.hazmat.primitives.serialization import load_ssh_public_key\nk = load_ssh_public_key(d)", ANY_KEY),
+    ("a.py", "from cryptography.hazmat.primitives.serialization import load_der_private_key\nk = load_der_private_key(\n    d, None)", ANY_KEY),
+    ("a.js", "const crypto = require('crypto');\nconst k = crypto.createPrivateKey(pem);", ANY_KEY),
+    ("a.ts", "import { createPublicKey } from 'node:crypto';\nconst k = createPublicKey({ key: pem, format: 'pem' });", ANY_KEY),
+    ("a.ts", "import { importPKCS8 } from 'jose';\nconst k = await importPKCS8(pem, alg);", ANY_KEY),
+    ("a.ts", "import * as jose from 'jose';\nconst k = await jose.importSPKI(pem, alg);", ANY_KEY),
+    ("a.go", "import \"crypto/x509\"\nk, err := x509.ParsePKCS8PrivateKey(b)", ANY_KEY),
+    ("a.go", "import \"crypto/x509\"\nk, err := x509.ParsePKIXPublicKey(b)", ANY_KEY),
+    ("a.rs", "use openssl::pkey::PKey;\nlet k = PKey::private_key_from_pem(b)?;", ANY_KEY),
+    ("a.rs", "use openssl::pkey::PKey;\nlet k = PKey::public_key_from_der(b)?;", ANY_KEY),
+    ("a.sh", "minisign -G -p a.pub -s a.key", ("Ed25519", "signature")),
+    ("a.sh", "opendkim-genkey -b 2048 -d example.com -s mail", ("RSA", "signature")),
+    ("a.yaml", "dkim:\n  keyType: rsa-sha256", ("RSA", "signature")),
+    ("a.yaml", "dkim:\n  algorithm: \"ed25519-sha256\"", ("Ed25519", "signature")),
+])
+def test_keys_read_from_a_file_and_email_signing(tmp_path, name, code, expected): assert expected in found(put(tmp_path, name, code))
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.py", "def load_pem_private_key(data, password): pass"), ("a.py", "from cryptography.hazmat.primitives.serialization import load_pem_private_key"),
+    ("a.py", "from keys import load_pem_private_key\nk = load_pem_private_key(d)"), ("a.py", "from cryptography.hazmat.primitives import serialization\np = serialization.load_pem_parameters(d)"),
+    ("a.js", "const k = wallet.createPublicKey(name);"), ("a.js", "const crypto = require('crypto');\nconst k = crypto.createSecretKey(b);"), ("a.js", "const k = await importPKCS8(pem, alg);"),
+    ("a.go", "c, err := x509.ParseCertificate(b)"), ("a.rs", "let k = PKey::hmac(b)?;"), ("a.sh", "minisign -Vm file -P key"), ("a.sh", "echo run opendkim-genkey first"),
+    ("a.yaml", "image: app@sha256-rsa"), ("a.yaml", "webhook: hmac-sha256"),
+])
+def test_names_close_to_those_are_left_alone(tmp_path, name, code): assert found(put(tmp_path, name, code)) == []
+
+
+def test_a_key_whose_type_is_named_on_the_same_line_is_listed_once(tmp_path):
+    assert found(put(tmp_path, "a.ts", "import { importPKCS8 } from 'jose';\nconst k = await importPKCS8(pem, 'RS256');")) == [("RS256 token", "signature")]
