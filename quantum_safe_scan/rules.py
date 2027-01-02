@@ -75,7 +75,8 @@ RULES = [
     r("java", r"\bCipher\.getInstance\(\s*\"(RSA|ECIES)\b", "$1", SECRECY),
     r("java", r"\bSignature\.getInstance\(\s*\"([^\"]*(?:RSA|DSA|Ed25519|Ed448|PSS)[^\"]*)\"", "$1", SIGNATURE),
     r("java", r"\bKey(?:PairGenerator|Factory)\.getInstance\(\s*\"(RSA|RSASSA-PSS|EC|ECDSA|ECDH|DSA|DH|DiffieHellman|X25519|X448|Ed25519|Ed448|XDH|EdDSA)\"", "$1", KEYS), r("java", r"\bKey(?:PairGenerator|Factory)\.getInstance\(\s*\"(rsa|dsa|ec|ed25519)\"", "$1", KEYS),      # Java ignores capitals here
-    r("java", r"\b(?:Signature|KeyAgreement|KeyPairGenerator|KeyFactory)\.getInstance\(\s*[A-Za-z_]|\bnew\s+JcaContentSignerBuilder\(\s*[A-Za-z_](?!.*\"SHA)", "chosen at runtime", KEYS),
+    r("java", r"\bKeyProperties\.KEY_ALGORITHM_(RSA|EC)\b", "$1", KEYS),
+    r("java", r"\b(?:Signature|KeyAgreement|KeyPairGenerator|KeyFactory)\.getInstance\(\s*(?!KeyProperties\.KEY_ALGORITHM_)[A-Za-z_]|\bnew\s+JcaContentSignerBuilder\(\s*[A-Za-z_](?!.*\"SHA)", "chosen at runtime", KEYS),
     r("java", r"\bAlgorithm\.((?:RSA|ECDSA)(?:256|384|512))\(", "$1", SIGNATURE),
     r("java", r"\bnew\s+(RSA|ECDH|X25519)(?:En|De)crypter\(", "$1", SECRECY), r("java", r"\bnew\s+(RSA|ECDSA|Ed25519)(?:SSA)?(?:Signer|Verifier)\(", "$1", SIGNATURE),      # Nimbus
     r("java", r"\bnew\s+(RSA|EC)KeyGenerator\(", "$1", KEYS, needs="nimbusds"), r("java", r"\bnew\s+OctetKeyPairGenerator\(\s*(?:Curve\.)?(Ed25519|Ed448)", "$1", SIGNATURE, needs="nimbusds"), r("java", r"\bnew\s+OctetKeyPairGenerator\(\s*(?:Curve\.)?(X25519|X448)", "$1", SECRECY, needs="nimbusds"),
@@ -103,7 +104,7 @@ RULES = [
     r("js", r"\b(ed25519|secp256k1)\.(?:sign|verify)\(", "$1", SIGNATURE, needs="ethereum-cryptography/"), r("js", r"\b(secp256k1)\.getSharedSecret\(", "$1", SECRECY, needs="ethereum-cryptography/"),
     *(r("js", r"(?<![\w.])(?:sign|verify)\(\s*(?:null|undefined|['\"](?:RSA-)?SHA\d+['\"])\s*,", "RSA, ECDSA or Ed25519", SIGNATURE, re.I, needs=f"from {q}{m}crypto{q}") for q in "'\"" for m in ("", "node:")),
     r("js", r"\bdiffieHellman\(\s*\{", "ECDH", SECRECY),
-    r("js", r"\bnew\s+NodeRSA\(|\bpki\.rsa\.generateKeyPair\(", "RSA", KEYS),
+    r("js", r"\bnew\s+NodeRSA\(|\bpki\.rsa\.generateKeyPair\(", "RSA", KEYS), r("js", r"\bpki\.(?:(?:private|public)KeyFromPem|decryptRsaPrivateKey)\(", "RSA", KEYS, needs="forge"),
     # Go
     r("go", r"\brsa\.(?:EncryptOAEP|EncryptPKCS1v15|DecryptOAEP|DecryptPKCS1v15)\(", "RSA", SECRECY),
     r("go", r"\brsa\.(?:SignPKCS1v15|SignPSS|VerifyPKCS1v15|VerifyPSS)\(", "RSA", SIGNATURE), r("go", r"\brsa\.GenerateKey\(", "RSA", KEYS),
@@ -160,6 +161,8 @@ RULES = [
     r("config", r"\b(?:customer_master_key_spec|key_spec)\s*=\s*\"((?:RSA|ECC)_\w+)\"", "$1", KEYS),
     r("pem", r"-----BEGIN (RSA|EC|DSA) PRIVATE KEY-----", "$1", KEYS), r("pem", r"-----BEGIN CERTIFICATE-----", "certificate", SIGNATURE), r("pem", r"-----BEGIN (?:NEW )?CERTIFICATE REQUEST-----", "certificate request", SIGNATURE),
     r("pem", r"-----BEGIN DH PARAMETERS-----", "Diffie-Hellman", SECRECY), r("pem", r"^(?:[^#].*\s)?(ssh-rsa|ssh-dss|ssh-ed25519|ecdsa-sha2-nistp\d+) AAAA", "$1 public key", SIGNATURE),
+    r("shell config", r"(?:^|[\s\"'=])(ssh-rsa|ssh-dss|ssh-ed25519|ecdsa-sha2-nistp\d+) AAAA", "$1 public key", SIGNATURE, needs=" AAAA"),
+    r("shell config", r"\bopenssl\s+dgst\b(?!.*\s-(?:hmac|mac)\b).*\s-(?:sign|verify|prverify)\s", "RSA or ECDSA", SIGNATURE, needs="dgst"),
     # JSON: only whole values, such as "alg": "RS256", and published keys (JWKS)
     r("json", r"\"(RS256|RS384|RS512|PS256|PS384|PS512|ES256|ES384|ES512|ES256K|EdDSA)\"(?!\s*:)", "$1 token", SIGNATURE),
     r("json", r"\"kty\"\s*:\s*\"(RSA|EC)\"", "$1", KEYS), r("json", r"\"crv\"\s*:\s*\"(Ed25519|Ed448)\"", "$1", SIGNATURE), r("json", r"\"crv\"\s*:\s*\"(X25519|X448)\"", "$1", SECRECY),
@@ -234,10 +237,16 @@ RULES = [
     r("python java js go csharp rust config shell", r"\b(ML-DSA-?\d*|MLDSA\d+|SLH-DSA[-\w]*)\b", "$1", DONE, re.I),
 ]
 
+# Names that can be imported under another one: from ...asymmetric import rsa as _rsa. The group around the whole import is what to look in.
+RENAMED = {"python": (re.compile(r"(?m)^[ \t]*from\s+(?:cryptography\.hazmat\.primitives\.asymmetric|Crypto(?:dome)?\.\w+)[\w.]*\s+import\s+(\([^)]*\)|[^\n]*)"), re.compile(r"\b(\w+)\s+as\s+(\w+)")),
+           "js": (re.compile(r"\bimport\s*(\{[^{}]*\})\s*from\s*['\"]@noble/"), re.compile(r"\b(\w+)\s+as\s+(\w+)"))}
+
 SPELLING = {"rsa": "RSA", "Rsa": "RSA", "Rsassa": "RSA", "ecdsa": "ECDSA", "Ecdsa": "ECDSA", "dsa": "DSA", "ed25519": "Ed25519", "ED25519": "Ed25519", "ec": "elliptic curve", "p": "elliptic curve", "ed": "Ed25519", "EC": "elliptic curve", "Ecc": "elliptic curve"}      # one name for each, so the report counts them together
 NAMES = {"signature": r"(?:\w*_)?(?:signature|sig)(?:_\w+)?|\w*[sS]ignature", "public key": r"(?:\w*_)?(?:public_?key|pub_?key)(?:_\w+)?|\w*[pP]ublicKey", "token": r"(?:\w*_)?(?:jwt|access_token|id_token|auth_token)|\w*(?:Jwt|AccessToken|IdToken|AuthToken)"}
 # Names that say the value is an HMAC or a hash. Quantum computers don't break those, so their columns can stay.
 NOT_PUBLIC_KEY = re.compile(r"hmac|webhook|(?:method|function|type|call)_?signature|designature|e?mail_?signature|hash|digest|checksum|(?:token|code|cookie|session|url|request|challenge)_?signature", re.I)
+# Columns about a signature or a key: signature_status, signature_date, public_key_id. They don't hold one.
+DESCRIBES = re.compile(r"_(?:ids?|uuid|type|kind|status|state|method|mode|dates?|time|timestamp|at|by|on|name|url|uri|link|path|file|filename|image|img|version|alg|algo|algorithm|scheme|curve|fingerprint|thumbprint|format|encoding|label|title|position|location|page|reason|comment|notes?|size|length|len|count|number|provider|level|expiry|expires|ref|reference|role|ip)$", re.I)
 # A key file that only says "PRIVATE KEY" names its algorithm inside, as a number (an OID).
 KEY_FILE = re.compile(r"-----BEGIN (?:ENCRYPTED |OPENSSH )?(?:PRIVATE|PUBLIC) KEY-----([^-]*)")
 KEY_IN_CODE = re.compile(r"-----BEGIN (?:ENCRYPTED |OPENSSH )?(?:PRIVATE|PUBLIC) KEY-----((?:[A-Za-z0-9+/=]|\\[nr]|[\s\"',`])*)")
@@ -297,6 +306,8 @@ LENGTH_CHECKS = {
 }
 LENGTH_CHECKS["rust"] = r"\b(?:\w+\.)*\w*(?:sig|signature)\w*(?:\(\))?\.len\(\)\s*(?:==|!=|<=|>)\s*(64|70|71|72|96|128|132|256|384|512)\b"
 LENGTH_CHECKS["csharp"] = LENGTH_CHECKS["java"]      # .Length matches too, because capitals are ignored
+# The length kept in a constant: SIGNATURE_LENGTH = 64
+LENGTH_CONSTANT = re.compile(r"(?<![\w.])(\w*(?:sig|signature)_?(?:len|length|size|bytes))\s*(?::\s*\w+\s*)?=\s*(64|96|128|132|256|384|512)\b(?!\s*[*+<.])", re.I)
 # The same checks with the number first: 64 != len(signature)
 REVERSED_CHECKS = {lang: r"(?<![\w.])(64|70|71|72|96|128|132|256|384|512)\s*(?:===?|!==?|>=|<)\s*" + what for lang, what in {
     "python": r"len\(\s*(?:\w+\.)*\w*(?:sig|signature)\w*\s*\)", "go": r"len\(\s*(?:\w+\.)*\w*(?:sig|signature)\w*\s*\)",

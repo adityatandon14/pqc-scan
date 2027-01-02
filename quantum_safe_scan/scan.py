@@ -56,6 +56,7 @@ STRING = re.compile(r"\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|`[^`]*`")
 def is_prose(line: str, at: int, strict: bool = False) -> bool:
     """True if the match sits in a sentence, such as an error message or help text. That's a mention, not a use.
     `strict` also counts text without spaces, such as the path /truststores-ml-dsa/roots.pem."""
+    if re.match(r"(?:ssh-|ecdsa-sha2-)[\w-]+ AAAA", line[at:]): return False      # a whole SSH key, not words
     for s in STRING.finditer(line):
         if s.start() <= at < s.end():
             return (strict or " " in s[0]) and len(re.findall(r"[^\W\d_]{2,}", re.sub(r"[\w-]*\d[\w-]*", "", s[0]))) >= 3
@@ -81,12 +82,15 @@ def list_around(lines: list[str], n: int, most: int = 60) -> tuple[str, str]:
 def uses(lines: list[str], lang: str, path: str, test: bool) -> list[Use]:
     out, text = [], "\n".join(lines)
     active = [rule for rule in rules.RULES if lang in rule.langs and rule.applies(text)]
+    renamed = {new: old for imports, pair in [rules.RENAMED[lang]] for m in imports.finditer(text) for old, new in pair.findall(m[1]) if not re.match(r"_?generate_(?:rsa|ec|dsa)_", new)} if lang in rules.RENAMED else {}
+    other_names = re.compile(rf"(?<![\w.])({'|'.join(map(re.escape, renamed))})(?=[.(])") if renamed else None
     joined = set()                                                          # what the line before already reported from this one
     for n, line in enumerate(lines, 1):
         seen, first, own = joined, len(out), len(line); joined = set()
         if lang in ("java", "js", "csharp") and line.rstrip().endswith("(") and n < len(lines): line = line.rstrip() + lines[n].strip(); joined = seen      # the name is often on the next line
         shown = line
         if lang == "js": line = re.sub(r"\(0,\s*([\w$.]+)\)\(", r"\1(", line); line = re.sub(r"\b(\w+?)_\d+(?:\.default)?\.(?=\w)", r"\1.", line)      # TypeScript turns crypto.sign() into (0, crypto_1.sign)()
+        if other_names: line = other_names.sub(lambda m: renamed[m[1]], line)
         for rule in active:
             for m in rule.pattern.finditer(line):
                 if m.start() >= own: continue
@@ -160,11 +164,12 @@ def looked_up_by(text: str) -> list[tuple[int, int]]:
 
 def breaks(lines: list[str], lang: str, path: str, test: bool) -> list[Break]:
     out, keyed = [], looked_up_by("\n".join(lines)) if lang == "sql" else []
+    hmacs = any("hmac" in line.lower() for line in lines)
     macs = {m[1].lower() for line in lines if "hmac" in line.lower() and "sig" in line.lower() for m in re.finditer(r"\b(\w*sig(?:nature)?\w*)\s*(?::\s*\w+\s*)?:?=(?!=)[^=].*hmac", line, re.I)}      # const signature = createHmac(...): its length won't change
     def add(n, what, has, needs): out.append(Break(path, n, what, has, needs, lines[n - 1].strip()[:160], test))
     def column(n, kind, name, has, raw, rest, what="column too small"):
         needs = sizes.need(kind, raw)
-        if has < needs and not rules.NOT_PUBLIC_KEY.search(name) and not (kind == "signature" and (re.search(r"primary key|unique", rest, re.I) or any(a <= n <= b for a, b in keyed))): add(n, f"{kind} {what}", has, needs)
+        if has < needs and not rules.NOT_PUBLIC_KEY.search(name) and not rules.DESCRIBES.search(name) and not (kind == "signature" and (re.search(r"primary key|unique", rest, re.I) or any(a <= n <= b for a, b in keyed))): add(n, f"{kind} {what}", has, needs)
     for n, line in enumerate(lines if lang != "json" else [], 1):
         named = re.search(r"sig|key|jwt|token|column", line, re.I)
         own = len(line); call = whole_call(lines, n) if named and lang in ("python", "js", "csharp") else line
@@ -178,6 +183,8 @@ def breaks(lines: list[str], lang: str, path: str, test: bool) -> list[Break]:
                     column(n, kind, m[1], int(m[m.lastindex]), bool(rules.RAW.search(m[0])), rest, what)
         if lang in rules.LENGTH_CHECKS and (m := re.search(rules.LENGTH_CHECKS[lang], line, re.I) or re.search(rules.REVERSED_CHECKS[lang], line, re.I)) and not rules.NOT_SIG.search(m[0]) and not macs & set(re.findall(r"\w+", m[0].lower())):
             add(n, "code expects the old signature length", int(m[1]) if m[1].isdigit() else 64, sizes.ML_DSA_65["signature"])
+        elif lang in rules.LENGTH_CHECKS and not hmacs and (m := rules.LENGTH_CONSTANT.search(line)) and not rules.NOT_SIG.search(m[1]) and not rules.NOT_PUBLIC_KEY.search(m[1]):
+            add(n, "code expects the old signature length", int(m[2]), sizes.ML_DSA_65["signature"])
         elif lang in rules.HALVES and re.search(rules.HALVES[lang], line, re.I):
             add(n, "code splits an old signature into two halves", 64, sizes.ML_DSA_65["signature"])
         elif lang in rules.CUT_OUT and (m := re.search(rules.CUT_OUT[lang], line)) and not rules.NOT_SIG.search(m[1]):
@@ -264,6 +271,7 @@ def scan(root: str | Path) -> dict:
     if not root.exists(): raise FileNotFoundError(root)
     paths = [root] if root.is_file() else [Path(d, f) for d, dirs, names in os.walk(root) for f in sorted(names) if not (dirs.__setitem__(slice(None), sorted(x for x in dirs if x not in SKIP)))]
     for p in paths:
+        if p.exists() and not p.is_file(): continue      # a named pipe would wait for ever
         rel = p.name if root.is_file() else p.relative_to(root).as_posix()
         lang = language(p.name) or ("config" if SERVER_FOLDERS.search(rel) else language_inside(p) if "." not in p.name and p.is_file() and not p.is_symlink() else None)
         if not lang and (other := rules.UNSUPPORTED.get(p.suffix.lower())) and not p.is_symlink(): unsupported[other] += 1

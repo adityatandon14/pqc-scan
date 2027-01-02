@@ -22,8 +22,10 @@ def main(argv: list[str] | None = None) -> int:
     try: result = scan(o.path)
     except FileNotFoundError: print(f"quantum-safe-scan: no such file or folder: {o.path}", file=sys.stderr); return 2
     print(report.text(result, o.tests, 10**9 if o.all else 5), end="")
-    if o.json: Path(o.json).write_text(json.dumps(as_dict(result), indent=1))
-    if o.cbom: Path(o.cbom).write_text(json.dumps(cbom.build(result, o.tests), indent=1))
+    for file, content in ((o.json, lambda: as_dict(result)), (o.cbom, lambda: cbom.build(result, o.tests))):
+        if not file: continue
+        try: Path(file).write_text(json.dumps(content(), indent=1))
+        except OSError as e: print(f"quantum-safe-scan: can't write {file}: {e.strerror}", file=sys.stderr); return 2
     uses = [u for u in result["uses"] if (o.tests or not u.test) and u.job != rules.DONE]
     breaks = [b for b in result["breaks"] if o.tests or not b.test]
     bad = {None: False, "secrecy": any(u.job == rules.SECRECY for u in uses), "breaks": bool(breaks), "any": bool(uses or breaks)}[o.fail_on]

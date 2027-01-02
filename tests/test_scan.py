@@ -811,3 +811,57 @@ def test_patterns_and_buffers_that_still_fit(tmp_path, name, code): assert put(t
     ("nginx.conf", "proxy_buffer_size 4k;", "response header buffer is smaller than one signed token"), ("nginx.conf", "  fastcgi_buffer_size 4096;", "response header buffer is smaller than one signed token"),
     ("uwsgi.ini", "[uwsgi]\nbuffer-size = 4096", "request header limit is smaller than one signed token")])
 def test_header_buffers_in_nginx_and_uwsgi(tmp_path, name, code, what): assert [(b.what, b.has) for b in put(tmp_path, name, code)["breaks"]] == [(what, 4096)]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.sql", "CREATE TABLE a (signature_status varchar(20), signature_date varchar(20), signature_image_url varchar(255), signature_type char(10));"), ("a.sql", "CREATE TABLE a (signature_algorithm varchar(50), signature_version varchar(8), signature_method varchar(20));"),
+    ("a.sql", "CREATE TABLE a (public_key_id varchar(64), public_key_fingerprint varchar(64), public_key_type varchar(10));"), ("a.py", "signature_id = Column(String(36))"), ("a.py", "public_key_id = models.CharField(max_length=36)"),
+    ("a.py", "signature_name: str = Field(max_length=100)"), ("a.json", '{"signature_type": {"type": "string", "maxLength": 20}}')])
+def test_a_column_that_describes_a_signature_is_not_one(tmp_path, name, code): assert put(tmp_path, name, code)["breaks"] == []
+
+
+@pytest.mark.parametrize("name, code", [("a.sql", "CREATE TABLE a (signature_value varchar(128));"), ("a.sql", "CREATE TABLE a (signature_base64 varchar(128));"), ("a.sql", "CREATE TABLE a (public_key_pem varchar(512));"), ("a.sql", "CREATE TABLE a (signature_2 varchar(128));")])
+def test_a_column_with_a_longer_name_still_counts(tmp_path, name, code): assert len(put(tmp_path, name, code)["breaks"]) == 1
+
+
+@pytest.mark.parametrize("name, code, algorithm, job", [
+    ("a.py", "from cryptography.hazmat.primitives.asymmetric import rsa as _rsa\nk = _rsa.generate_private_key(65537, 2048)", "RSA", "keys"),
+    ("a.py", "from cryptography.hazmat.primitives.asymmetric import (\n    ec,\n    padding as pad,\n)\nc = k.encrypt(m, pad.OAEP(mgf=a))", "RSA", "secrecy"),
+    ("a.py", "from Crypto.PublicKey import RSA as R\nk = R.generate(2048)", "RSA", "keys"),
+    ("a.py", "from cryptography.hazmat.primitives.asymmetric.rsa import generate_private_key as generate_rsa_private_key\nk = generate_rsa_private_key(65537, 2048)", "RSA", "keys"),      # the new name says more
+    ("a.ts", "import { secp256k1 as secp } from '@noble/curves/secp256k1';\nsecp.sign(m, k)", "secp256k1", "signature"),
+    ("a.ts", "import { x25519 as x } from '@noble/curves/ed25519.js';\nx.getSharedSecret(a, b)", "x25519", "secrecy"),
+    ("a.ts", "import forge from 'node-forge';\nconst k = forge.pki.privateKeyFromPem(pem)", "RSA", "keys"),
+    ("a.kt", "val g = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, \"AndroidKeyStore\")", "elliptic curve", "keys"),
+    ("main.tf", 'resource "aws_key_pair" "k" {\n  public_key = "ssh-rsa AAAAB3NzaC/yc+EAAAAD/AQAB+AAABAQC7 me@laptop"\n}', "ssh-rsa public key", "signature"),
+    ("cloud-init.yaml", "ssh_authorized_keys:\n  - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB me@laptop", "ssh-ed25519 public key", "signature"),
+    ("a.sh", "openssl dgst -sha256 -sign key.pem -out app.sig app.tar", "RSA or ECDSA", "signature"),
+])
+def test_renamed_imports_and_more_places_for_keys(tmp_path, name, code, algorithm, job): assert found(put(tmp_path, name, code)) == [(algorithm, job)]
+
+
+@pytest.mark.parametrize("name, code", [("a.py", "import numpy as rsa_np\nfrom util import rsa as r\nr.generate_private_key()"), ("a.sh", "openssl dgst -sha256 -hmac key -sign-me f"), ("a.sh", "openssl dgst -sha256 app.tar"), ("a.ts", "import { secp256k1 as secp } from './mine';\nsecp.sign(m, k)")])
+def test_names_close_to_those_are_left_alone(tmp_path, name, code): assert found(put(tmp_path, name, code)) == []
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.py", "SIGNATURE_SIZE = 64"), ("a.js", "const SIG_LEN = 64;"), ("a.ts", "export const signatureLength: number = 64;"), ("a.go", "const signatureSize = 64"), ("A.java", "private static final int SIGNATURE_LENGTH = 64;"), ("a.cs", "const int SignatureLength = 64;"), ("a.rs", "const SIGNATURE_LEN: usize = 64;")])
+def test_a_signature_length_kept_in_a_constant(tmp_path, name, code): assert [(b.what, b.has, b.needs) for b in put(tmp_path, name, code)["breaks"]] == [("code expects the old signature length", 64, 3309)]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.py", "import hmac\nSIGNATURE_LENGTH = 64"), ("a.js", "const WEBHOOK_SIGNATURE_LENGTH = 64"), ("a.go", "const designSize = 64"), ("a.py", "MLDSA65_SIGNATURE_SIZE = 3309"), ("a.py", "SIGNATURE_SIZE = 64 * 1024"), ("a.js", "const signalSize = 64"), ("a.js", "const maxSignatureSize = 64000")])
+def test_other_constants_are_left_alone(tmp_path, name, code): assert put(tmp_path, name, code)["breaks"] == []
+
+
+@pytest.mark.parametrize("option", ["--json", "--cbom"])
+def test_a_report_it_cannot_write_is_a_clear_error(tmp_path, capsys, option):
+    assert main([str(SHOP), option, str(tmp_path / "missing" / "out.json")]) == 2 and "can't write" in capsys.readouterr().err
+
+
+def test_a_named_pipe_does_not_hang_the_scan(tmp_path):
+    os = pytest.importorskip("os")
+    if not hasattr(os, "mkfifo"): pytest.skip("no named pipes here")
+    os.mkfifo(tmp_path / "pipe.py"); (tmp_path / "a.py").write_text("x = 1")
+    import subprocess, sys
+    assert "1 file read" in subprocess.run([sys.executable, "-m", "quantum_safe_scan", str(tmp_path)], cwd=SHOP.parent.parent, capture_output=True, text=True, timeout=20).stdout
