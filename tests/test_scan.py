@@ -675,3 +675,38 @@ def test_java_calls_missed_in_well_known_projects(tmp_path, code, algorithm, job
 
 @pytest.mark.parametrize("code", ["var f = SecretKeyFactory.getInstance(algorithm);", "var f = SecretKeyFactory.getInstance(\"PBKDF2WithHmacSHA256\");", "var k = new RSAKeyGenerator(2048);", "var m = Mac.getInstance(algorithm);", "var t = \"shared with RSA\";"])
 def test_leaves_similar_java_alone(tmp_path, code): assert found(put(tmp_path, "A.java", code)) == []
+
+
+# XML signatures and XML encryption name the algorithm with a web address. Every SAML login and many e-invoices work this way.
+W3 = "http://www.w3.org/"
+@pytest.mark.parametrize("address, algorithm, job", [
+    ("2001/04/xmldsig-more#rsa-sha256", "RSA", "signature"), ("2000/09/xmldsig#rsa-sha1", "RSA", "signature"), ("2007/05/xmldsig-more#sha256-rsa-MGF1", "RSA", "signature"), ("2001/04/xmldsig-more#ecdsa-sha384", "ECDSA", "signature"),
+    ("2009/xmldsig11#dsa-sha256", "DSA", "signature"), ("2021/04/xmldsig-more#eddsa-ed25519", "Ed25519", "signature"), ("2001/04/xmlenc#rsa-oaep-mgf1p", "RSA", "secrecy"), ("2009/xmlenc11#rsa-oaep", "RSA", "secrecy"),
+    ("2001/04/xmlenc#rsa-1_5", "RSA", "secrecy"), ("2009/xmlenc11#ECDH-ES", "ECDH", "secrecy")])
+def test_xml_signature_and_encryption_addresses(tmp_path, address, algorithm, job):
+    files = {"a.py": 'alg = "%s"', "a.js": "const alg = '%s';", "A.java": 'String alg = "%s";', "a.go": 'const alg = "%s"', "A.cs": 'var alg = "%s";', "a.xml": '<ds:SignatureMethod Algorithm="%s"/>', "a.yml": "alg: %s", "a.properties": "saml.alg=%s", "a.json": '{"alg": "%s"}'}
+    for i, (name, code) in enumerate(files.items()): assert found(put(tmp_path / str(i), name, code % (W3 + address))) == [(algorithm, job)], name
+
+
+@pytest.mark.parametrize("address", ["2001/04/xmldsig-more#hmac-sha256", "2001/04/xmlenc#sha256", "2001/04/xmlenc#aes256-cbc", "2001/10/xml-exc-c14n#", "2000/09/xmldsig#RSAKeyValue", "2000/09/xmldsig#", "2009/xmlenc11#aes128-gcm", "2000/09/xmldsig#enveloped-signature"])
+def test_leaves_other_xml_addresses_alone(tmp_path, address):
+    for i, (name, code) in enumerate({"a.py": 'alg = "%s"', "a.xml": '<x Algorithm="%s"/>', "a.json": '{"alg": "%s"}'}.items()): assert found(put(tmp_path / str(i), name, code % (W3 + address))) == []
+
+
+@pytest.mark.parametrize("name, code, algorithm, job", [
+    ("A.java", "fac.newSignatureMethod(SignatureMethod.RSA_SHA256, null);", "RSA", "signature"), ("A.java", "s = new XMLSignature(doc, \"\", XMLSignature.ALGO_ID_SIGNATURE_ECDSA_SHA256);", "ECDSA", "signature"),
+    ("A.java", "c = XMLCipher.getInstance(XMLCipher.RSA_OAEP);", "RSA", "secrecy"), ("A.cs", "signedXml.SignedInfo.SignatureMethod = SignedXml.XmlDsigRSASHA256Url;", "RSA", "signature"), ("A.cs", "var m = EncryptedXml.XmlEncRSAOAEPUrl;", "RSA", "secrecy"),
+    ("a.py", "s = XMLSigner(signature_algorithm=SignatureMethod.ECDSA_SHA256)", "ECDSA", "signature"), ("a.py", "sig = OneLogin_Saml2_Constants.RSA_SHA256", "RSA", "signature"), ("a.py", "sig = ds.SIG_RSA_SHA256", "RSA", "signature"),
+    ("a.go", "ctx.SetSignatureMethod(dsig.RSASHA256SignatureMethod)", "RSA", "signature")])
+def test_xml_signature_names_in_libraries(tmp_path, name, code, algorithm, job): assert found(put(tmp_path, name, code)) == [(algorithm, job)]
+
+
+@pytest.mark.parametrize("code, algorithm, job", [
+    ("from cryptography.hazmat.primitives.asymmetric import rsa\nk = rsa.RSAPublicNumbers(e, n).public_key()", "RSA", "keys"), ("from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicNumbers\nk = RSAPublicNumbers(e, n).public_key()", "RSA", "keys"),
+    ("k = ec.EllipticCurvePublicNumbers(x, y, curve).public_key()", "elliptic curve", "keys"), ("k = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), data)", "elliptic curve", "keys"), ("k = ec.EllipticCurvePrivateNumbers(d, pub)", "elliptic curve", "keys"),
+    ("k = dsa.DSAPublicNumbers(y, p)", "DSA", "signature"), ("k = dh.DHPublicNumbers(y, p)", "Diffie-Hellman", "secrecy"), ("import rsa\nk = rsa.PublicKey.load_pkcs1(data)", "RSA", "keys")])
+def test_python_keys_built_from_their_parts(tmp_path, code, algorithm, job): assert found(put(tmp_path, "a.py", code)) == [(algorithm, job)]
+
+
+def test_a_type_name_alone_is_not_a_key(tmp_path):
+    assert found(put(tmp_path, "a.py", "def f(n: RSAPublicNumbers) -> None: ...\nclass RSAPublicNumbers(Base):\n    pass\nx: EllipticCurvePublicNumbers\n")) == []

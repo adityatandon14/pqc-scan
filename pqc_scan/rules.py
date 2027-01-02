@@ -40,6 +40,8 @@ NODE_CRYPTO = re.compile(r"(?:\bfrom|\brequire\(|\bimport\(?)\s*['\"](?:node:)?c
 def from_node(name: str) -> re.Pattern: return re.compile(rf"\{{[^{{}}]*\b{name}\b[^{{}}]*\}}\s*(?:=\s*require\(\s*|from\s*)['\"](?:node:)?crypto['\"]")
 _CALLED = r"(?<![\w.$])(?<!function )"
 
+_XML = "python java js go csharp rust config json"
+
 
 RULES = [
     # Python
@@ -180,6 +182,18 @@ RULES = [
     r("shell config", r"\bssh-keygen\b.*\s-t\s*['\"]?(rsa|dsa|ecdsa|ed25519)\b", "$1", KEYS, re.I, needs="ssh-keygen"), r("shell config", r"\s-keyalg\s+['\"]?(RSA|EC|DSA|Ed25519)\b", "$1", KEYS, re.I, needs="-keyalg"),
     r("shell config", r"--(?:key-spec|customer-master-key-spec)[\s=]+['\"]?((?:RSA|ECC)_\w+)", "$1", KEYS, needs="key-spec"),
     r("shell", r"['\"=:\s,](RS256|RS384|RS512|PS256|PS384|PS512|ES256|ES384|ES512|ES256K|EdDSA)(?=['\"\s,;]|$)", "$1 token", SIGNATURE),
+    # XML signatures and XML encryption (SAML logins, SOAP, e-invoices) name the algorithm with a web address: http://www.w3.org/2001/04/xmldsig-more#rsa-sha256
+    r(_XML, r"\bxmldsig(?:-more|11)?#(?:rsa-\w|[\w-]+-rsa-)", "RSA", SIGNATURE, needs="xmldsig"), r(_XML, r"\bxmldsig(?:-more|11)?#ecdsa-", "ECDSA", SIGNATURE, needs="xmldsig"),
+    r(_XML, r"\bxmldsig(?:-more|11)?#dsa-", "DSA", SIGNATURE, needs="xmldsig"), r(_XML, r"\bxmldsig(?:-more|11)?#eddsa-ed(25519|448)", "Ed$1", SIGNATURE, needs="xmldsig"),
+    r(_XML, r"\bxmlenc(?:11)?#rsa-", "RSA", SECRECY, needs="xmlenc"), r(_XML, r"\bxmlenc(?:11)?#ECDH-ES", "ECDH", SECRECY, needs="xmlenc"), r(_XML, r"\bxmlenc(?:11)?#dh", "Diffie-Hellman", SECRECY, needs="xmlenc"),
+    r("java python", r"\bSignature(?:Method|Algorithm)\.(RSA|ECDSA|DSA)_SHA\d", "$1", SIGNATURE, needs="_SHA"),
+    r("java", r"\bALGO_ID_SIGNATURE_(RSA|ECDSA|DSA)_", "$1", SIGNATURE, needs="ALGO_ID_SIGNATURE"), r("java", r"\bXMLCipher\.RSA_", "RSA", SECRECY, needs="XMLCipher"),
+    r("csharp", r"\bSignedXml\.XmlDsig(RSA|DSA)", "$1", SIGNATURE, needs="SignedXml"), r("csharp", r"\bEncryptedXml\.XmlEncRSA", "RSA", SECRECY, needs="EncryptedXml"), r("go", r"\bdsig\.(RSA|ECDSA)SHA\d+SignatureMethod\b", "$1", SIGNATURE, needs="dsig"),
+    r("python", r"\bOneLogin_Saml2_Constants\.(RSA|DSA|ECDSA)_SHA", "$1", SIGNATURE, needs="OneLogin"), r("python", r"\bds\.SIG_(RSA|ECDSA)_SHA", "$1", SIGNATURE, needs="SIG_"),
+    # Python keys built from their numbers, the way a published key (JWK) or a passkey is read
+    r("python", r"(?<!class )\bRSAP(?:ublic|rivate)Numbers\(", "RSA", KEYS, needs="RSAP"), r("python", r"(?<!class )\bEllipticCurveP(?:ublic|rivate)Numbers\(|\bEllipticCurvePublicKey\.from_encoded_point\(", "elliptic curve", KEYS, needs="EllipticCurveP"),
+    r("python", r"(?<!class )\bDSAP(?:ublic|rivate)Numbers\(", "DSA", SIGNATURE, needs="DSAP"), r("python", r"(?<!class )\bDHP(?:ublic|rivate)Numbers\(", "Diffie-Hellman", SECRECY, needs="DHP"),
+    r("python", r"(?<![\w.])rsa\.P(?:ublic|rivate)Key(?:\.load_pkcs1\w*)?\(", "RSA", KEYS, needs="import rsa\n"),
     # Already quantum-safe
     r("python java js go csharp rust config shell", r"\b(ML-KEM-?\d*|MLKEM\d+|X25519MLKEM768|mlkem768x25519\S*|sntrup761x25519\S*)\b", "$1", DONE, re.I),
     r("python java js go csharp rust config shell", r"\b(ML-DSA-?\d*|MLDSA\d+|SLH-DSA[-\w]*)\b", "$1", DONE, re.I),

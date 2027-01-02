@@ -87,6 +87,8 @@ C# was added in January 2027. One of the 30 projects is written in it. pqc-scan 
 
 The same kind of look at the Java projects among the 30 turned up key generators, certificate signers and names written with other capitals, such as `SHA256WithECDSA`. Rules for those added 81 there, of which 29 are outside test folders. All 81 were read, and 80 were real. The other one only handles ML-DSA keys, which are already safe.
 
+XML signatures and XML encryption, which SAML logins and many e-invoices use, were missed entirely until January 2027. They name the algorithm with a web address such as `xmldsig-more#rsa-sha256`. Rules for those, and for Python keys built from their numbers, added 365 in the 30 projects, of which 172 are outside test folders. Those 172 and 45 of the others, picked at random, were read, and all were real. Many are lists of the algorithms a login page lets you choose.
+
 There's no such check of what it misses in Java, JavaScript, C# or Rust. For JavaScript, calls it missed in 42 npm packages were looked for by eye in January 2027. It missed Node calls that take the algorithm from a variable, such as `crypto.createSign('RSA-SHA' + bits)`. Those are now found: 20 in the npm packages and one in the 30 projects, all read and all real.
 
 **The size list is less exact.** In the same 30 projects it has 11 findings outside test folders. All 11 were read. Six are right: two length checks on Ed25519 signatures, three columns for login tokens and one for a public key. Five are wrong, all in one project (Ory Hydra): its `signature` column holds a secret-key code (an HMAC), which quantum computers don't break. Eight more like those are now skipped, because the table uses the column as its key. So look at each one before you change anything.
