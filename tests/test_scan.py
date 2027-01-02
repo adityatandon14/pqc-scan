@@ -945,3 +945,41 @@ def test_cookies_migrations_and_split_signatures(tmp_path, name, code, what, has
     ("a.py", "migrations.AddField(model_name='signature', name='title', field=models.CharField(max_length=128))"), ("a.js", "log(signature.slice(0, 64))"), ("a.js", "const s = text.slice(64, 128)"),
 ])
 def test_other_cookies_fields_and_slices_are_left_alone(tmp_path, name, code): assert put(tmp_path, name, code)["breaks"] == []
+
+
+@pytest.mark.parametrize("name, code, algorithm, job", [
+    ("a.go", 'import (\n\tgorsa "crypto/rsa"\n)\nk, err := gorsa.GenerateKey(rand.Reader, 2048)', "RSA", "keys"), ("a.go", 'import stded25519 "crypto/ed25519"\ns := stded25519.Sign(k, m)', "Ed25519", "signature"),
+    ("a.go", 'import jwtlib "github.com/golang-jwt/jwt/v5"\nt := jwtlib.NewWithClaims(jwtlib.SigningMethodES256, c)', "ES256 token", "signature"), ("a.go", 'import x "golang.org/x/crypto/curve25519"\nx.X25519(a, b)', "ECDH", "secrecy"),
+    ("a.go", 'import "golang.org/x/crypto/nacl/sign"\npub, priv, err := sign.GenerateKey(rand.Reader)', "Ed25519", "signature"),
+    ("a.go", 'import "github.com/ethereum/go-ethereum/crypto"\nk, err := crypto.GenerateKey()', "secp256k1", "signature"), ("a.go", 'import "github.com/ethereum/go-ethereum/crypto"\npub, err := crypto.SigToPub(h, sig)', "secp256k1", "signature"),
+    ("a.py", "import rsa  # pure Python\nrsa.encrypt(m, pub)", "RSA", "secrecy"), ("a.py", "import os, rsa\nrsa.encrypt(m, pub)", "RSA", "secrecy"), ("a.py", "import rsa as r\nr.sign(m, k, 'SHA-256')", "RSA", "signature"),
+    ("a.py", "from rsa import newkeys\npub, priv = newkeys(2048)", "RSA", "keys"), ("a.py", "from rsa import PublicKey, encrypt\nc = encrypt(m, pub)", "RSA", "secrecy"),
+    ("A.java", "import org.bouncycastle.crypto.engines.RSAEngine;\nvar e = new RSAEngine();", "RSA", "keys"), ("A.java", "import org.bouncycastle.crypto.generators.*;\nvar g = new ECKeyPairGenerator();", "elliptic curve", "keys"),
+    ("A.java", "import org.bouncycastle.crypto.agreement.*;\nvar a = new X25519Agreement();", "ECDH", "secrecy"), ("A.java", "import org.bouncycastle.crypto.agreement.*;\nvar a = new ECDHBasicAgreement();", "ECDH", "secrecy"),
+    ("A.java", "import org.bouncycastle.crypto.encodings.*;\nvar e = new OAEPEncoding(engine);", "RSA", "secrecy"), ("A.java", "import org.bouncycastle.openpgp.*;\nvar g = new Ed25519KeyPairGenerator();", "Ed25519", "signature"),
+    ("a.rs", "use secp256k1::Secp256k1;\nlet s = Secp256k1::new();", "secp256k1", "signature"), ("a.ts", "import { Keypair } from '@solana/web3.js';\nconst k = Keypair.generate();", "Ed25519", "signature"),
+    ("a.ts", "import { secp256k1 } from '@noble/curves/secp256k1.js';\nconst k = secp256k1.keygen();", "secp256k1", "keys"),
+    ("a.py", "from cryptography.hazmat.primitives.asymmetric import mlkem\nk = mlkem.MLKEM768PrivateKey.generate()", "MLKEM768", "done"), ("a.py", "k = mldsa.MLDSA65PublicKey.from_public_bytes(b)", "MLDSA65", "done"),
+])
+def test_renamed_imports_and_lower_level_libraries(tmp_path, name, code, algorithm, job): assert found(put(tmp_path, name, code)) == [(algorithm, job)]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.go", 'import crand "crypto/rand"\ncrand.Read(b)'), ("a.go", 'import "example.com/crypto"\nk := crypto.GenerateKey()'), ("a.go", 'import rsa "example.com/reports/rsa"\nrsa.Print()'), ("a.go", 'import "example.com/sign"\nsign.GenerateKey()'),
+    ("a.py", "from tools import encrypt\nencrypt(m, k)"), ("a.py", "import rsa_reports\nrsa.encrypt(m)"), ("A.java", "var e = new RSAEngine();"), ("a.ts", "import { Keypair } from './mine';\nKeypair.generate();"),
+    ("a.py", "from rsa import PublicKey\ndef encrypt(m): pass\nx.encrypt(m)"),
+])
+def test_the_same_names_from_elsewhere_are_left_alone(tmp_path, name, code): assert found(put(tmp_path, name, code)) == []
+
+
+@pytest.mark.parametrize("name, code, has", [
+    ("a.py", "signature = f.read(64)", 64), ("a.py", "self.sig = await reader.readexactly(64)", 64), ("a.rs", "pub type Signature = [u8; 64];", 64),
+    ("a.sql", "CREATE TABLE t (sig BYTEA CHECK (octet_length(sig) BETWEEN 64 AND 72));", 72), ("a.py", "class M(BaseModel):\n    signature: conbytes(min_length=64, max_length=64)", 64),
+])
+def test_more_places_that_expect_the_old_size(tmp_path, name, code, has): assert [b.has for b in put(tmp_path, name, code)["breaks"]] == [has]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.py", "design = f.read(64)"), ("a.py", "signature = f.read()"), ("a.py", "signature = f.read(6400)"), ("a.py", "sig = hmac_file.read(64)"), ("a.rs", "type Signal = [u8; 64];"), ("a.sql", "CHECK (octet_length(sig) BETWEEN 64 AND 5000)"),
+])
+def test_reads_and_ranges_that_fit_are_left_alone(tmp_path, name, code): assert put(tmp_path, name, code)["breaks"] == []

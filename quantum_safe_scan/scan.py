@@ -82,7 +82,8 @@ def list_around(lines: list[str], n: int, most: int = 60) -> tuple[str, str]:
 def uses(lines: list[str], lang: str, path: str, test: bool) -> list[Use]:
     out, text = [], "\n".join(lines)
     active = [rule for rule in rules.RULES if lang in rule.langs and rule.applies(text)]
-    renamed = {new: old for imports, pair in [rules.RENAMED[lang]] for m in imports.finditer(text) for old, new in pair.findall(m[1]) if not re.match(r"_?generate_(?:rsa|ec|dsa)_", new)} if lang in rules.RENAMED else {}
+    renamed = {new: old for imports, pair in [rules.RENAMED[lang]] for m in imports.finditer(text) for old, new in pair.findall(m[m.lastindex]) if not re.match(r"_?generate_(?:rsa|ec|dsa)_", new)} if lang in rules.RENAMED else {}
+    if lang == "go": renamed = {m[1]: m[m.lastgroup] for m in rules.GO_RENAMED.finditer(text) if m[1] != m[m.lastgroup]}
     other_names = re.compile(rf"(?<![\w.])({'|'.join(map(re.escape, renamed))})(?=[.(])") if renamed else None
     joined = set()                                                          # what the line before already reported from this one
     for n, line in enumerate(lines, 1):
@@ -201,8 +202,8 @@ def breaks(lines: list[str], lang: str, path: str, test: bool) -> list[Break]:
             add(n, "code expects the old signature length", int(m[2]), sizes.ML_DSA_65["signature"])
         elif lang in rules.HALVES and re.search(rules.HALVES[lang], line, re.I):
             add(n, "code splits an old signature into two halves", 64, sizes.ML_DSA_65["signature"])
-        elif lang in rules.CUT_OUT and (m := re.search(rules.CUT_OUT[lang], line)) and not rules.NOT_SIG.search(m[1]):
-            add(n, "code expects the old signature length", int(m[2]), sizes.ML_DSA_65["signature"])
+        elif lang in rules.CUT_OUT and (m := re.search(rules.CUT_OUT[lang], line)) and not (hmacs and ".read" in m[0]) and not rules.NOT_SIG.search(m[0].split("=")[0]):
+            add(n, "code expects the old signature length", int(m[m.lastindex]), sizes.ML_DSA_65["signature"])
         elif lang in rules.CUT_FROM and (m := re.search(rules.CUT_FROM[lang], line)) and rules.cut_size(*m.groups()[1:]) == 64 and not rules.NOT_SIG.search(m[1]):
             add(n, "code expects the old signature length", 64, sizes.ML_DSA_65["signature"])
         elif lang in rules.LENGTH_CHECKS and not any(b.line == n for b in out) and re.search(r"(?<![a-z])sig(?:nature)?|[a-z]Sig(?:nature)?", line, re.I) and (m := rules.FIXED_PATTERN.search(line)) and not rules.NOT_SIG.search(line) and not rules.NOT_PUBLIC_KEY.search(line) and not macs & set(re.findall(r"\w+", line.lower())):

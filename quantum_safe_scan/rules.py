@@ -38,6 +38,8 @@ def r(langs: str, pattern: str, algorithm: str, job: str, flags=0, needs="") -> 
 # Node's own crypto module, and a function taken from it by name: import { createSign } from "node:crypto"
 NODE_CRYPTO = re.compile(r"(?:\bfrom|\brequire\(|\bimport\(?)\s*['\"](?:node:)?crypto['\"]")
 def from_node(name: str) -> re.Pattern: return re.compile(rf"\{{[^{{}}]*\b{name}\b[^{{}}]*\}}\s*(?:=\s*require\(\s*|from\s*)['\"](?:node:)?crypto['\"]")
+# The rsa package for Python: import rsa, import os, rsa, or import rsa as r
+IMPORTS_RSA = re.compile(r"(?m)^[ \t]*import[ \t]+(?:[\w. ]+,[ \t]*)*rsa[ \t]*(?:$|,|as\b)")
 _CALLED = r"(?<![\w.$])(?<!function )"
 
 _XML = "python java js go csharp rust config json"
@@ -64,7 +66,7 @@ RULES = [
     r("python", r"(?<![\w.])generate_private_key\(", "RSA or elliptic curve", KEYS, needs="hazmat.primitives.asymmetric"),
     # SSH spells its key exchange out in plain text, which also catches hand-written Diffie-Hellman
     r("python java js go csharp rust config", r"['\"\s,](diffie-hellman-group[\w-]+|ecdh-sha2-nistp\d+|curve25519-sha256(?:@libssh\.org)?)['\"\s,]", "$1", SECRECY),
-    r("python", r"(?<![\w.])rsa\.encrypt\(|(?<![\w.])rsa\.decrypt\(", "RSA", SECRECY, needs="import rsa\n"), r("python", r"(?<![\w.])rsa\.(?:sign|verify)\(", "RSA", SIGNATURE, needs="import rsa\n"),
+    r("python", r"(?<![\w.])rsa\.encrypt\(|(?<![\w.])rsa\.decrypt\(", "RSA", SECRECY, needs=IMPORTS_RSA), r("python", r"(?<![\w.])rsa\.(?:sign|verify)\(", "RSA", SIGNATURE, needs=IMPORTS_RSA),
     r("python", r"\bALGORITHMS\.(RS256|RS384|RS512|ES256|ES384|ES512)\b", "$1 token", SIGNATURE), r("python", r"\bALGORITHMS\.(RSA_OAEP(?:_256)?|RSA1_5|ECDH_ES\w*)\b", "$1", SECRECY),      # python-jose
     r("python", r"\bcrypto\.TYPE_(RSA|DSA)\b", "$1", KEYS), r("python", r"\b(?:JsonWebKey|JWK)\.generate(?:_key)?\((?:kty\s*=\s*)?['\"](RSA|EC|OKP)['\"]", "$1", KEYS),      # pyOpenSSL, Authlib, jwcrypto
     r("python", r"\beddsa\.new\(", "EdDSA", SIGNATURE), r("python", r"\bECC\.import_key\(", "elliptic curve", KEYS),
@@ -196,7 +198,7 @@ RULES = [
     # Python keys built from their numbers, the way a published key (JWK) or a passkey is read
     r("python", r"(?<!class )\bRSAP(?:ublic|rivate)Numbers\(", "RSA", KEYS, needs="RSAP"), r("python", r"(?<!class )\bEllipticCurveP(?:ublic|rivate)Numbers\(|\bEllipticCurvePublicKey\.from_encoded_point\(", "elliptic curve", KEYS, needs="EllipticCurveP"),
     r("python", r"(?<!class )\bDSAP(?:ublic|rivate)Numbers\(", "DSA", SIGNATURE, needs="DSAP"), r("python", r"(?<!class )\bDHP(?:ublic|rivate)Numbers\(", "Diffie-Hellman", SECRECY, needs="DHP"),
-    r("python", r"(?<![\w.])rsa\.P(?:ublic|rivate)Key(?:\.load_pkcs1\w*)?\(", "RSA", KEYS, needs="import rsa\n"),
+    r("python", r"(?<![\w.])rsa\.P(?:ublic|rivate)Key(?:\.load_pkcs1\w*)?\(", "RSA", KEYS, needs=IMPORTS_RSA),
     # OpenPGP: encrypted email, backups and signed releases
     r("js", r"\bencryptionKeys\s*[:,}]|\bopenpgp\.(?:encrypt|decrypt)SessionKeys?\(", "OpenPGP", SECRECY, needs="openpgp"), r("js", r"\bopenpgp\.generateKey\(", "OpenPGP", KEYS), r("js", r"\bopenpgp\.(?:sign|verify)\(", "OpenPGP", SIGNATURE),
     r("go", r"\bopenpgp\.Encrypt(?:Text|Split)?\(", "OpenPGP", SECRECY), r("go", r"\bopenpgp\.NewEntity\(", "OpenPGP", KEYS), r("go", r"\bopenpgp\.(?:(?:Armored)?DetachSign(?:Text)?|Sign|Check(?:Armored)?DetachedSignature)\(", "OpenPGP", SIGNATURE),
@@ -241,14 +243,27 @@ RULES = [
     *(r("js", rf"\bsecp(?:256k1)?\.{call}\(", "secp256k1", job, needs=re.compile(r"\bimport\s*\*\s*as\s+secp(?:256k1)?\s+from\s*['\"]@noble/secp256k1['\"]")) for call, job in (("(?:sign|verify)(?:Async)?", SIGNATURE), ("getSharedSecret", SECRECY))),
     r("python", r"(?<!class )\b(RSA|ECDSA|Ed25519)Key\(", "$1", KEYS, needs="paramiko"),
     r("shell config", r"\bssh-keygen\b(?!.*\s-t)(?!.*\s-[a-zA-Z]*[RFHlypYLDKeicMrsk])(?=.*\s-(?:A|f|b|N)\b)", "SSH key", KEYS, needs="ssh-keygen"),      # no type given: newer versions make Ed25519, older ones RSA
+    r("python", r"(?<![\w.])newkeys\(", "RSA", KEYS, needs=re.compile(r"(?m)^\s*from rsa import\b.*\bnewkeys\b")), *(r("python", rf"(?<![\w.])(?<!def ){call}\(", "RSA", job, needs=re.compile(rf"(?m)^\s*from rsa import\b.*\b{call}\b")) for call, job in (("encrypt", SECRECY), ("decrypt", SECRECY), ("sign", SIGNATURE), ("verify", SIGNATURE))),
+    # BouncyCastle's own classes in Java, which don't go through getInstance("RSA")
+    r("java", r"\bnew\s+(RSA|EC|DSA|DH)KeyPairGenerator\(", "$1", KEYS, needs="org.bouncycastle"), r("java", r"\bnew\s+(Ed25519|Ed448)KeyPairGenerator\(", "$1", SIGNATURE, needs="org.bouncycastle"), r("java", r"\bnew\s+(X25519|X448)KeyPairGenerator\(", "$1", SECRECY, needs="org.bouncycastle"),
+    r("java", r"\bnew\s+RSA(?:Blinded)?Engine\(", "RSA", KEYS, needs="org.bouncycastle"), r("java", r"\bnew\s+OAEPEncoding\(", "RSA", SECRECY, needs="org.bouncycastle"), r("java", r"\bnew\s+(?:RSADigest|PSS)Signer\(", "RSA", SIGNATURE, needs="org.bouncycastle"),
+    r("java", r"\bnew\s+(?:X25519|X448|ECDHC?Basic|DHBasic|DH)Agreement\(", "ECDH", SECRECY, needs="org.bouncycastle"),
+    # Ethereum in Go, NaCl signatures in Go, Bitcoin in Rust, Solana wallets
+    r("go", r"(?<![\w.])crypto\.(?:GenerateKey|HexToECDSA|ToECDSA|LoadECDSA|Sign|SigToPub|Ecrecover|VerifySignature)\(", "secp256k1", SIGNATURE, needs="go-ethereum/crypto\""), r("go", r"(?<![\w.])sign\.(?:GenerateKey|Sign|Open)\(", "Ed25519", SIGNATURE, needs="x/crypto/nacl/sign\""),
+    r("rust", r"\bSecp256k1::(?:new|signing_only|verification_only|gen_new)\(", "secp256k1", SIGNATURE), r("js", r"(?<![\w.])Keypair\.(?:generate|fromSecretKey|fromSeed)\(", "Ed25519", SIGNATURE, needs="@solana/web3.js"),
+    r("js", r"\b(ed25519|ed448|x25519|x448|secp256k1|schnorr|p256|p384|p521)\.keygen(?:Async)?\(", "$1", KEYS, needs="@noble/"),
     # Already quantum-safe
     r("python java js go csharp rust config shell", r"\b(ML-KEM-?\d*|MLKEM\d+|X25519MLKEM768|mlkem768x25519\S*|sntrup761x25519\S*)\b", "$1", DONE, re.I),
+    r("python", r"\b(MLKEM\d+|MLDSA\d+)P(?:rivate|ublic)Key\.(?:generate|from_\w+)\(", "$1", DONE),
     r("python java js go csharp rust config shell", r"\b(ML-DSA-?\d*|MLDSA\d+|SLH-DSA[-\w]*)\b", "$1", DONE, re.I),
 ]
 
 # Names that can be imported under another one: from ...asymmetric import rsa as _rsa. The group around the whole import is what to look in.
-RENAMED = {"python": (re.compile(r"(?m)^[ \t]*from\s+(?:cryptography\.hazmat\.primitives\.asymmetric|Crypto(?:dome)?\.\w+)[\w.]*\s+import\s+(\([^)]*\)|[^\n]*)"), re.compile(r"\b(\w+)\s+as\s+(\w+)")),
+RENAMED = {"python": (re.compile(r"(?m)^[ \t]*from\s+(?:cryptography\.hazmat\.primitives\.asymmetric|Crypto(?:dome)?\.\w+)[\w.]*\s+import\s+(\([^)]*\)|[^\n]*)|^[ \t]*import[ \t]+([^\n]*\brsa[ \t]+as[ \t]+\w+)"), re.compile(r"\b(\w+)\s+as\s+(\w+)")),
            "js": (re.compile(r"\bimport\s*(\{[^{}]*\})\s*from\s*['\"]@noble/"), re.compile(r"\b(\w+)\s+as\s+(\w+)"))}
+
+# Go puts the new name first: gorsa "crypto/rsa". The name to use in the rules is the package's own.
+GO_RENAMED = re.compile(r"(?m)^[ \t]*(?:import[ \t]+)?([A-Za-z]\w*)[ \t]+\"(?:crypto/(?P<std>rsa|ecdsa|ed25519|ecdh|tls|x509)|golang\.org/x/crypto/(?:nacl/)?(?P<x>ed25519|curve25519|box|sign|openpgp)|github\.com/(?:golang-jwt|dgrijalva)/(?P<jwt>jwt)(?:/v\d+)?|github\.com/ethereum/go-ethereum/(?P<eth>crypto))\"")
 
 SPELLING = {"rsa": "RSA", "Rsa": "RSA", "Rsassa": "RSA", "ecdsa": "ECDSA", "Ecdsa": "ECDSA", "dsa": "DSA", "ed25519": "Ed25519", "ED25519": "Ed25519", "ec": "elliptic curve", "p": "elliptic curve", "ed": "Ed25519", "EC": "elliptic curve", "Ecc": "elliptic curve"}      # one name for each, so the report counts them together
 NAMES = {"signature": r"(?:\w*_)?(?:signature|sig)(?:_\w+)?|\w*[sS]ignature", "public key": r"(?:\w*_)?(?:public_?key|pub_?key)(?:_\w+)?|\w*[pP]ublicKey", "token": r"(?:\w*_)?(?:jwt|access_token|id_token|auth_token)|\w*(?:Jwt|AccessToken|IdToken|AuthToken)"}
@@ -288,11 +303,12 @@ COLUMNS += [
 # Input checks that turn away anything longer: pydantic, zod and Mongoose
 INPUT_LIMITS = [
     (("python",), r"\b({name})\b\s*:[^=]+=\s*Field\((?:(?!Field\().)*?max_length\s*=\s*(\d+)"),
-    (("python",), r"\b({name})\b\s*:\s*(?:\w+\[\s*)*(?:[\w.| ]+,\s*)?(?:\w+\.)*(?:Field|StringConstraints|constr)\([^()]*?\bmax_length\s*=\s*(\d+)"),      # Annotated[str, Field(max_length=128)]
+    (("python",), r"\b({name})\b\s*:\s*(?:\w+\[\s*)*(?:[\w.| ]+,\s*)?(?:\w+\.)*(?:Field|StringConstraints|constr|conbytes)\([^()]*?\bmax_length\s*=\s*(\d+)"),      # Annotated[str, Field(max_length=128)]
     (("js",), r"\b({name})\b\s*:\s*(?:z|[Jj]oi|[Yy]up)\.string\(\)(?:\.\w+\([^()]*\))*?\.(?:max|length)\(\s*(\d+)"),
     (("js",), r"\b({name})\b\s*:\s*(?:z|[Jj]oi|[Yy]up)\.string\(\)(?:\.\w+\([^()]*\))*?\.(?:regex|matches|pattern)\(\s*/\^[^/]*\{(?:\d+,)?(\d+)\}\$/"),
     (("go",), r"\b({name})\s+\*?(?:string|\[\]byte)\s+`[^`]*\b(?:validate|binding):\"[^\"]*\b(?:len|max|lte)=(\d+)"),
     (("sql",), r"\b(?:octet_|char_|character_)?len(?:gth)?\(\s*[\"`\[]?({name})[\"`\]]?\s*\)\s*(?:<=|=|<)\s*(\d+)"),
+    (("sql",), r"\b(?:octet_|char_|character_)?len(?:gth)?\(\s*[\"`\[]?({name})[\"`\]]?\s*\)\s*BETWEEN\s+\d+\s+AND\s+(\d+)"),
     (("js",), r"\b({name})\b\s*:\s*\{[^{}]*\bmax[lL]ength\s*:\s*(\d+)"),
 ]
 # The same in an API schema: "signature": {"type": "string", "maxLength": 128}, or the YAML version over several lines
@@ -339,7 +355,7 @@ HALVES["go"] += "|" + _SIG + r"\[\s*(?:64\s*:\s*128|66\s*:\s*130)\s*\]"
 HALVES["java"] = r"\bcopyOfRange\(\s*" + _SIG + r"\s*,\s*32\b|" + _SIG + r"\.substring" + _HEX_ENDS
 # sig, msg = data[:64], data[64:]: takes an old signature off the front of a message
 _TAKEN = r"(?<![\w.])((?:\w*signature|\w*_sig|sig)(?:_?bytes)?)\b\s*(?:,\s*\w+\s*)*"
-CUT_OUT = {"python": _TAKEN + r"=\s*[\w.]+\[\s*(?:0\s*)?:\s*(64)\s*\]", "go": _TAKEN + r":?=\s*[\w.]+\[\s*(?:0\s*)?:\s*(64)\s*\]", "js": _TAKEN + r"=\s*[\w.]+\.(?:slice|subarray)\(\s*0\s*,\s*(64)\s*\)"}
+CUT_OUT = {"python": _TAKEN + r"=\s*[\w.]+\[\s*(?:0\s*)?:\s*(64)\s*\]|(?<!\w)(?:self\.)?" + _TAKEN.removeprefix(r"(?<![\w.])") + r"=\s*(?:await\s+)?(?![\w.]*hmac)[\w.]+\.read(?:exactly)?\(\s*(64)\s*\)", "go": _TAKEN + r":?=\s*[\w.]+\[\s*(?:0\s*)?:\s*(64)\s*\]", "js": _TAKEN + r"=\s*[\w.]+\.(?:slice|subarray)\(\s*0\s*,\s*(64)\s*\)"}
 # signature = data[32:96], data[-64:] or data[i:i + 64]: the same from the middle or the end. The groups are where it starts, where it ends, and the size if it's written as i + 64
 _SLICE = {"python go": r":?=\s*[\w.]+\[\s*(-?\w+)\s*:\s*(?:(\d+)|\2\s*\+\s*(64))?\s*\]", "js": r"=\s*[\w.]+\.(?:slice|subarray)\(\s*(-?\w+)\s*(?:,\s*(?:(\d+)|\2\s*\+\s*(64))\s*)?\)"}
 CUT_FROM = {lang: _TAKEN + pattern for langs, pattern in _SLICE.items() for lang in langs.split()}
@@ -348,7 +364,7 @@ def cut_size(start: str, end: str | None, size: str | None) -> int:
     if size: return int(size)
     if end: return int(end) - int(start) if start.isdigit() else 0
     return -int(start) if re.fullmatch(r"-\d+", start) else 0
-BUFFERS = {"rust": r"\b(\w*sig(?:nature)?)\s*(?::\s*&?(?:mut\s+)?\[u8;|=\s*\[0(?:u8)?;)\s*(\d+)\s*\]", "js": r"\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*=\s*(?:new\s+Uint8Array|Buffer\.alloc(?:Unsafe)?)\(\s*(\d+)\s*\)", "go": r"\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*(?:\s|:?=)\s*\[(\d+)\]byte|\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*:?=\s*make\(\[\]byte,\s*(\d+)\)", "java": r"\bbyte\s*\[\]\s*(\w*(?:[sS]ig|[sS]ignature)\w*)\s*=\s*new\s+byte\s*\[\s*(\d+)\s*\]|\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*(?::\s*ByteArray\s*)?=\s*ByteArray\(\s*(\d+)\s*\)"}
+BUFFERS = {"rust": r"\btype\s+(\w*Sig(?:nature)?(?:Bytes)?)\s*=\s*\[u8;\s*(\d+)\s*\]|\b(\w*sig(?:nature)?)\s*(?::\s*&?(?:mut\s+)?\[u8;|=\s*\[0(?:u8)?;)\s*(\d+)\s*\]", "js": r"\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*=\s*(?:new\s+Uint8Array|Buffer\.alloc(?:Unsafe)?)\(\s*(\d+)\s*\)", "go": r"\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*(?:\s|:?=)\s*\[(\d+)\]byte|\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*:?=\s*make\(\[\]byte,\s*(\d+)\)", "java": r"\bbyte\s*\[\]\s*(\w*(?:[sS]ig|[sS]ignature)\w*)\s*=\s*new\s+byte\s*\[\s*(\d+)\s*\]|\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*(?::\s*ByteArray\s*)?=\s*ByteArray\(\s*(\d+)\s*\)"}
 BUFFERS["csharp"] = BUFFERS["java"]
 # /^[0-9a-f]{128}$/ next to a signature. 64 hex characters is left out, because that's usually an HMAC.
 FIXED_PATTERN = re.compile(r"\[((?:0-9|a-f|A-F|a-z|A-Z|\\?[-+/_=]|\\w|\\d)+)\]\{(86|87|88|96|128|130|132)\}")
