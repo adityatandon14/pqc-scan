@@ -883,3 +883,28 @@ def test_settings_that_only_look_like_those(tmp_path, name, code): assert found(
 @pytest.mark.parametrize("name, code", [      # Ethereum signatures have one byte more, which says how to get the key back
     ("a.go", "if len(sig) != 65 {"), ("a.py", "if len(signature) != 65: raise"), ("a.ts", "if (signature.length !== 65) throw e"), ("a.rs", "if signature.len() != 65 {"), ("A.java", "if (signature.length != 65) {")])
 def test_an_ethereum_signature_length_is_a_size_to_change(tmp_path, name, code): assert [(b.what, b.has) for b in put(tmp_path, name, code)["breaks"]] == [("code expects the old signature length", 65)]
+
+
+@pytest.mark.parametrize("name, code, algorithm, job, line", [
+    ("a.sh", "openssl genpkey \\\n  -algorithm RSA \\\n  -out k.pem", "RSA", "keys", 1), ("a.sh", "ssh-keygen \\\n  -b 4096 \\\n  -t rsa", "RSA", "keys", 1), ("Dockerfile", "RUN openssl genpkey \\\n    -algorithm EC \\\n    -out k.pem", "elliptic curve", "keys", 1),
+    ("a.sh", "openssl req -x509 \\\n  -newkey rsa:2048 \\\n  -nodes", "RSA", "keys", 2), ("ci.yaml", "steps:\n  - run: |\n      openssl genpkey \\\n        -algorithm ed25519", "Ed25519", "keys", 3),
+    ("a.sh", "openssl rsa -in k.pem -pubout", "RSA", "keys", 1), ("a.go", "k, err := x509.ParsePKCS1PrivateKey(b)", "RSA", "keys", 1), ("a.go", "k, err := x509.ParseECPrivateKey(b)", "elliptic curve", "keys", 1)])
+def test_commands_over_several_lines_and_parsed_keys(tmp_path, name, code, algorithm, job, line): assert [(u.algorithm, u.job, u.line) for u in put(tmp_path, name, code)["uses"]] == [(algorithm, job, line)]
+
+
+def test_two_commands_one_after_the_other_are_both_listed(tmp_path):
+    assert [u.line for u in put(tmp_path, "a.sh", "openssl genpkey \\\n  -algorithm RSA\nopenssl genpkey \\\n  -algorithm RSA")["uses"]] == [1, 3]
+    assert found(put(tmp_path, "a.sh", "openssl dgst -sha256 \\\n  -hmac key \\\n  -sign x f")) == []      # the whole command decides
+
+
+@pytest.mark.parametrize("name, code, what, has", [
+    ("a.kt", "if (signature.size != 64) throw X()", "code expects the old signature length", 64), ("a.kt", "val signature: ByteArray = ByteArray(64)", "signature buffer too small", 64), ("a.cs", "byte[] signature = new byte[64];", "signature buffer too small", 64),
+    ("a.cs", 'Response.Cookies.Append("jwt", token);', "signed token in a cookie (browsers stop at 4,096 bytes)", 4096), ("A.java", 'Cookie c = new Cookie("jwt", token);', "signed token in a cookie (browsers stop at 4,096 bytes)", 4096),
+    ("a.sql", "CREATE TABLE a (signature RAW(64));", "signature column too small", 64), ("a.json", '{"signature": {"type": "string", "description": "the {hex} value", "maxLength": 128}}', "signature over the limit an input check allows", 128),
+    ("a.py", "import hmac\nfrom ecdsa import NIST256p\nSIGNATURE_LENGTH = 64", "code expects the old signature length", 64)])
+def test_more_places_too_small_for_a_new_signature(tmp_path, name, code, what, has): assert [(b.what, b.has) for b in put(tmp_path, name, code)["breaks"]] == [(what, has)]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.kt", "if (signatures.size() > 64) throw X()"), ("a.cs", 'Response.Cookies.Append("theme", "dark");')])
+def test_counts_and_other_cookies_are_left_alone(tmp_path, name, code): assert put(tmp_path, name, code)["breaks"] == []

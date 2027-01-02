@@ -179,7 +179,7 @@ RULES = [
     r("java", r"\"(SHA-?\d+[wW][iI][tT][hH](?:RSA|ECDSA|DSA)(?:andMGF1|AndMGF1|Encryption)?)\"", "$1", SIGNATURE, needs=re.compile("with(?:RSA|ECDSA|DSA)", re.I)),
     r("js", r"\balg['\"]?\s*:\s*-7\b", "ES256 passkey", SIGNATURE, needs="alg"), r("js", r"\balg['\"]?\s*:\s*-257\b", "RS256 passkey", SIGNATURE, needs="alg"), r("js", r"\balg['\"]?\s*:\s*-8\b", "EdDSA passkey", SIGNATURE, needs="alg"),
     # Keys made on the command line, in scripts, Dockerfiles and CI settings
-    r("shell config", r"\bopenssl\s+gen(rsa)\b", "RSA", KEYS, needs="openssl"), r("shell config", r"\s-newkey\s+['\"]?(rsa|dsa|ec|ed25519)\b", "$1", KEYS, re.I, needs="-newkey"),
+    r("shell config", r"\bopenssl\s+gen(rsa)\b", "RSA", KEYS, needs="openssl"), r("shell config", r"\bopenssl\s+(rsa|ec|dsa)\s+-", "$1", KEYS, needs="openssl"), r("shell config", r"\s-newkey\s+['\"]?(rsa|dsa|ec|ed25519)\b", "$1", KEYS, re.I, needs="-newkey"),
     r("shell config", r"\bgenpkey\b.*\s-algorithm\s+['\"]?(RSA(?:-PSS)?|EC|DSA|ED25519|ED448|X25519|X448|DH)\b", "$1", KEYS, re.I, needs="genpkey"),
     r("shell config", r"\bopenssl\s+ecparam\b.*\s-genkey\b", "elliptic curve", KEYS, needs="ecparam"), r("shell config", r"\bopenssl\s+dhparam\b", "Diffie-Hellman", SECRECY, needs="dhparam"),
     r("shell config", r"\bssh-keygen\b.*\s-t\s*['\"]?(rsa|dsa|ecdsa|ed25519)\b", "$1", KEYS, re.I, needs="ssh-keygen"), r("shell config", r"\s-keyalg\s+['\"]?(RSA|EC|DSA|Ed25519)\b", "$1", KEYS, re.I, needs="-keyalg"),
@@ -208,7 +208,7 @@ RULES = [
     r("go", r"\bage\.(?:GenerateX25519Identity|ParseX25519\w+)\(|\bwgtypes\.(?:GeneratePrivateKey|ParseKey)\(", "X25519", SECRECY), r("shell config", r"(?:^|[\s(`;|&])(?:wg\s+genkey|age-keygen)\b(?!\s+-y)", "X25519", SECRECY),
     r("config", r"^\s*(\[Interface\])", "X25519", SECRECY, needs=re.compile(r"(?m)^\s*PrivateKey\s*=\s*\S")),
     r("js", r"\bnew JSEncrypt\(", "RSA", SECRECY), r("js", r"\bgenerateVAPIDKeys\(\)", "ECDSA", SIGNATURE), r("js", r"\b(?:ecdhCurve\s*:|DEFAULT_ECDH_CURVE\s*=)\s*['\"](?!auto['\"])([^'\"]+)['\"]", "$1", SECRECY),
-    r("go", r"\bx509\.Marshal(?:PKCS1)P(?:rivate|ublic)Key\(", "RSA", KEYS), r("go", r"\bx509\.MarshalECPrivateKey\(", "elliptic curve", KEYS), r("go", r"\bsecp256k1\.(?:GeneratePrivateKey|PrivKeyFromBytes|ParsePubKey)\(", "secp256k1", SIGNATURE),
+    r("go", r"\bx509\.Marshal(?:PKCS1)P(?:rivate|ublic)Key\(", "RSA", KEYS), r("go", r"\bx509\.MarshalECPrivateKey\(", "elliptic curve", KEYS), r("go", r"\bx509\.ParsePKCS1P(?:rivate|ublic)Key\(", "RSA", KEYS), r("go", r"\bx509\.ParseECPrivateKey\(", "elliptic curve", KEYS), r("go", r"\bsecp256k1\.(?:GeneratePrivateKey|PrivKeyFromBytes|ParsePubKey)\(", "secp256k1", SIGNATURE),
     r("python", r"\bcoincurve\.P(?:rivate|ublic)Key(?:\.from_\w+)?\(", "secp256k1", SIGNATURE), r("python", r"\basyncssh\.generate_private_key\(\s*['\"](?:sk-)?(?:ssh-)?(rsa|ed25519|ecdsa)\b", "$1", KEYS),
     r("shell config", r"\bcertbot\b.*\s--key-type[\s=]+(rsa|ecdsa)\b", "$1", KEYS), r("shell config", r"\bcosign\s+generate-key-pair\b(?!.*--kms)", "ECDSA", SIGNATURE), r("config", r"^\s*HostKey\s+\S*_(rsa|dsa|ecdsa|ed25519)_key\b", "$1", KEYS),
     r("config json python js", r"\b(ELBSecurityPolicy-(?![\w-]*PQ)[\w-]+)", "$1", SECRECY),
@@ -259,10 +259,10 @@ KEY_TYPES = {"2a864886f70d010101": ("RSA", KEYS), "2a864886f70d01010a": ("RSA-PS
              "2b656e": ("X25519", SECRECY), "2b656f": ("X448", SECRECY), "2b6570": ("Ed25519", SIGNATURE), "2b6571": ("Ed448", SIGNATURE),
              **{f"6086480165030403{n}": (f"ML-DSA-{size}", DONE) for n, size in (("11", 44), ("12", 65), ("13", 87))},
              **{f"6086480165030404{n}": (f"ML-KEM-{size}", DONE) for n, size in (("01", 512), ("02", 768), ("03", 1024))}}
-RAW = re.compile(r"binary|byte|buffer", re.I)       # these columns hold bytes, not base64 text, so they can be smaller
+RAW = re.compile(r"binary|byte|buffer|\braw\b", re.I)       # these columns hold bytes, not base64 text, so they can be smaller
 # The size is always the last group, and it's compared with what the new algorithm needs.
 COLUMNS = [
-    (("sql",), r"[\"`\[]?\b({name})\b[\"`\]]?\s+(?:(?:set\s+data\s+)?type\s+)?\[?(?:n?varchar2?|n?char|varbinary|binary|character varying)\]?\s*\(\s*(\d+)"),
+    (("sql",), r"[\"`\[]?\b({name})\b[\"`\]]?\s+(?:(?:set\s+data\s+)?type\s+)?\[?(?:n?varchar2?|n?char|varbinary|binary|raw|character varying)\]?\s*\(\s*(\d+)"),
     (("python",), r"\b({name})\b\s*(?::[^=]+)?=\s*(?:Field\(.*?\bsa_column\s*=\s*)?(?:\w+\.)*(?:Column|mapped_column|CharField|BinaryField)\((?:(?!Column\().)*?(?:String|VARCHAR|LargeBinary|max_length\s*=|length\s*=)\s*\(?\s*(\d+)"),
     (("python",), r"\b(?:Column|mapped_column)\(\s*['\"]({name})['\"]\s*,(?:(?!Column\().)*?(?:String|VARCHAR|LargeBinary|Unicode)\(\s*(?:length\s*=\s*)?(\d+)"),
     (("python",), r"\balter_column\(\s*(?:['\"]\w+['\"]\s*,\s*)?['\"]({name})['\"]\s*,.*?\btype_\s*=\s*(?:\w+\.)*(?:String|VARCHAR|LargeBinary|Unicode)\(\s*(?:length\s*=\s*)?(\d+)"),
@@ -286,7 +286,7 @@ INPUT_LIMITS = [
 ]
 # The same in an API schema: "signature": {"type": "string", "maxLength": 128}, or the YAML version over several lines
 SCHEMA_LIMITS = {
-    "json": r"\"(?P<name>{name})\"\s*:\s*\{[^{}]*?\"maxLength\"\s*:\s*(?P<size>\d+)",
+    "json": r"\"(?P<name>{name})\"\s*:\s*\{(?:[^{}\"]|\"(?:\\.|[^\"\\])*\")*?\"maxLength\"\s*:\s*(?P<size>\d+)",
     "config": r"^(?P<indent>[ ]*)(?P<name>{name}):(?:[ ]*\{[^{}\n]*?|[ ]*\n(?P<child>(?P=indent)[ ]+)(?:[^ \n][^\n]*\n(?:(?P=child)[^\n]*\n)*?(?P=child))?)\bmaxLength:[ ]*(?P<size>\d+)",
 }
 # A curve list in YAML, one curve on each line
@@ -304,7 +304,7 @@ NOT_SIG = re.compile(r"assign|design|insig|resign|signal|sigma|signer|sign_?(?:u
 LENGTH_CHECKS = {
     "python": r"\blen\(\s*(?:[\w.]+\(\s*)?(?:\w+\.)*\w*(?:sig|signature)\w*(?:\s*(?:,[^()]*)?\))?\s*\)\s*(?:==|!=|<=|>|(?:not\s+)?in\s*[(\[{])\s*(64|65|70|71|72|96|128|132|256|384|512)\b",
     "js": r"\b(?:\w*(?:sig|signature)\w*|from\([^()]*(?:sig|signature)[^()]*\))\.(?:length|byteLength)\s*(?:===?|!==?|<=|>)\s*(64|65|70|71|72|96|128|132|256|384|512)\b",
-    "java": r"\b\w*(?:sig|signature)\w*(?:\(\))?\.length(?:\(\))?\s*(?:==|!=|<=|>)\s*(64|65|70|71|72|96|128|132|256|384|512)\b",
+    "java": r"\b\w*(?:sig|signature)\w*(?:\(\))?\.(?:length(?:\(\))?|size)\s*(?:==|!=|<=|>)\s*(64|65|70|71|72|96|128|132|256|384|512)\b",
     "go": r"\blen\(\s*(?:\w+\.)*\w*(?:sig|signature)\w*\s*\)\s*(?:==|!=|<=|>)\s*(ed25519\.SignatureSize|64|65|70|71|72|96|128|132|256|384|512)\b",
 }
 LENGTH_CHECKS["rust"] = r"\b(?:\w+\.)*\w*(?:sig|signature)\w*(?:\(\))?\.len\(\)\s*(?:==|!=|<=|>)\s*(64|65|70|71|72|96|128|132|256|384|512)\b"
@@ -331,10 +331,11 @@ def cut_size(start: str, end: str | None, size: str | None) -> int:
     if size: return int(size)
     if end: return int(end) - int(start) if start.isdigit() else 0
     return -int(start) if re.fullmatch(r"-\d+", start) else 0
-BUFFERS = {"rust": r"\b(\w*sig(?:nature)?)\s*(?::\s*&?(?:mut\s+)?\[u8;|=\s*\[0(?:u8)?;)\s*(\d+)\s*\]", "js": r"\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*=\s*(?:new\s+Uint8Array|Buffer\.alloc(?:Unsafe)?)\(\s*(\d+)\s*\)", "go": r"\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*(?:\s|:?=)\s*\[(\d+)\]byte|\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*:?=\s*make\(\[\]byte,\s*(\d+)\)", "java": r"\bbyte\s*\[\]\s*(\w*(?:[sS]ig|[sS]ignature)\w*)\s*=\s*new\s+byte\s*\[\s*(\d+)\s*\]"}
+BUFFERS = {"rust": r"\b(\w*sig(?:nature)?)\s*(?::\s*&?(?:mut\s+)?\[u8;|=\s*\[0(?:u8)?;)\s*(\d+)\s*\]", "js": r"\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*=\s*(?:new\s+Uint8Array|Buffer\.alloc(?:Unsafe)?)\(\s*(\d+)\s*\)", "go": r"\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*(?:\s|:?=)\s*\[(\d+)\]byte|\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*:?=\s*make\(\[\]byte,\s*(\d+)\)", "java": r"\bbyte\s*\[\]\s*(\w*(?:[sS]ig|[sS]ignature)\w*)\s*=\s*new\s+byte\s*\[\s*(\d+)\s*\]|\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*(?::\s*ByteArray\s*)?=\s*ByteArray\(\s*(\d+)\s*\)"}
+BUFFERS["csharp"] = BUFFERS["java"]
 # /^[0-9a-f]{128}$/ next to a signature. 64 hex characters is left out, because that's usually an HMAC.
 FIXED_PATTERN = re.compile(r"\[((?:0-9|a-f|A-F|a-z|A-Z|\\?[-+/_=]|\\w|\\d)+)\]\{(86|87|88|96|128|130|132)\}")
 RESPONSE_BUFFER = re.compile(r"^\s*(?:proxy|fastcgi|uwsgi|scgi|grpc)_buffer_size\s+(\d+)([km]?)\s*;", re.I)
 HEADER_LIMITS = [r"\blarge_client_header_buffers\s+\d+\s+(\d+)([km]?)", r"max-http-(?:request-)?header-size\s*[:=]\s*['\"]?(\d+)\s*([km]?)", r"^\s*LimitRequestFieldSize\s+(\d+)()", r"maxHttpHeaderSize\s*=\s*\"(\d+)([km]?)\"", r"^\s*buffer-size\s*=\s*(\d+)()\s*$"]
 HEADER_LIMITS_IN_CODE = {"js": r"\bmaxHeaderSize\s*:\s*(\d+)\b(?!\s*[*<])", "go": r"\bMaxHeaderBytes\s*[:=]\s*(\d+)\b(?!\s*[*<])"}
-COOKIE = re.compile(r"(?:set_cookie|setCookie|res\.cookie|cookies\(?\)?\.set)\(.*\b(?:\w*jwt\w*|(?:access|id|auth|session)_?token)\b", re.I)
+COOKIE = re.compile(r"(?:\bnew Cookie|Cookies\.Append|set_cookie|setCookie|res\.cookie|cookies\(?\)?\.set)\(.*\b(?:\w*jwt\w*|(?:access|id|auth|session)_?token)\b", re.I)

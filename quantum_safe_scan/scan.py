@@ -89,6 +89,10 @@ def uses(lines: list[str], lang: str, path: str, test: bool) -> list[Use]:
         seen, first, own = joined, len(out), len(line); joined = set()
         if lang in ("java", "js", "csharp") and line.rstrip().endswith("(") and n < len(lines): line = line.rstrip() + lines[n].strip(); joined = seen      # the name is often on the next line
         shown = line
+        if lang in ("shell", "config") and line.rstrip().endswith("\\"):      # a command that carries on below
+            end = n
+            while end < len(lines) and end - n < 30 and lines[end - 1].rstrip().endswith("\\"): end += 1
+            line = " ".join(x.rstrip().removesuffix("\\") for x in lines[n - 1:end]); joined = seen
         if lang == "js": line = re.sub(r"\(0,\s*([\w$.]+)\)\(", r"\1(", line); line = re.sub(r"\b(\w+?)_\d+(?:\.default)?\.(?=\w)", r"\1.", line)      # TypeScript turns crypto.sign() into (0, crypto_1.sign)()
         if other_names: line = other_names.sub(lambda m: renamed[m[1]], line)
         for rule in active:
@@ -164,7 +168,8 @@ def looked_up_by(text: str) -> list[tuple[int, int]]:
 
 def breaks(lines: list[str], lang: str, path: str, test: bool) -> list[Break]:
     out, keyed = [], looked_up_by("\n".join(lines)) if lang == "sql" else []
-    hmacs = any("hmac" in line.lower() for line in lines)
+    whole = "\n".join(lines).lower()
+    hmacs = "hmac" in whole and not re.search(r"ed25519|eddsa|ecdsa|secp\d|schnorr|\brsa|rsa[_-]|\b[erp]s256|p-?256", whole)      # a file that only makes secret-key codes
     macs = {m[1].lower() for line in lines if "hmac" in line.lower() and "sig" in line.lower() for m in re.finditer(r"\b(\w*sig(?:nature)?\w*)\s*(?::\s*\w+\s*)?:?=(?!=)[^=].*hmac", line, re.I)}      # const signature = createHmac(...): its length won't change
     def add(n, what, has, needs): out.append(Break(path, n, what, has, needs, lines[n - 1].strip()[:160], test))
     def column(n, kind, name, has, raw, rest, what="column too small"):
@@ -198,7 +203,7 @@ def breaks(lines: list[str], lang: str, path: str, test: bool) -> list[Break]:
             add(n, "request header limit is smaller than one signed token", int(m[1]), sizes.need("token"))
         if lang in rules.BUFFERS and (m := re.search(rules.BUFFERS[lang], line)) and 32 < int(m[m.lastindex]) < sizes.ML_DSA_65["signature"] and not rules.NOT_SIG.search(m[0]):
             add(n, "signature buffer too small", int(m[m.lastindex]), sizes.ML_DSA_65["signature"])
-        if lang in ("python", "js", "java", "go") and rules.COOKIE.search(line):
+        if lang in ("python", "js", "java", "go", "csharp") and rules.COOKIE.search(line):
             add(n, "signed token in a cookie (browsers stop at 4,096 bytes)", 4096, sizes.need("token"))
         if lang == "config":
             for pattern, what in [(p, "request header limit") for p in rules.HEADER_LIMITS] + [(rules.RESPONSE_BUFFER, "response header buffer")]:
