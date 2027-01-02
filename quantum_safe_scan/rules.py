@@ -231,6 +231,9 @@ RULES = [
     r("python", r"\.create_rsa_key\(", "RSA", KEYS, needs="azure.keyvault"), r("python", r"\.create_ec_key\(", "elliptic curve", KEYS, needs="azure.keyvault"), r("js", r"\.createRsaKey\(", "RSA", KEYS, needs="@azure/keyvault"), r("js", r"\.createEcKey\(", "elliptic curve", KEYS, needs="@azure/keyvault"),
     r("python", r"\bEncryptionAlgorithm\.rsa", "RSA", SECRECY, needs="azure.keyvault"), r("python", r"\bSignatureAlgorithm\.(?:rs|ps)\d{3}\b", "RSA", SIGNATURE, needs="azure.keyvault"), r("python", r"\bSignatureAlgorithm\.es\d{3}", "ECDSA", SIGNATURE, needs="azure.keyvault"),
     r("python", r"\bcrypt\.RSA(?:Signer|Verifier)\.from_\w+\(", "RSA", SIGNATURE, needs="google.auth"), r("python", r"(?<![\w.])(?:M2Crypto\.)?RSA\.(?:load_(?:pub_)?key\w*|gen_key)\(", "RSA", KEYS, needs="M2Crypto"),
+    r("python", r"(?<![\w.])(?<!class )P(?:rivate|ublic)Key(?:\.from_\w+)?\(", "secp256k1", SIGNATURE, needs=re.compile(r"(?m)^\s*from coincurve\b.*\bimport\b")),
+    *(r("json", rf'"algo"\s*:\s*"{name}"', shown, KEYS, needs='"algo"') for name, shown in (("rsa", "RSA"), ("ecdsa", "ECDSA"), ("ed25519", "Ed25519"))),      # cfssl
+    r("config", r"^\s*type:\s*['\"]?(RSA|DSA|ECC|Ed25519|rsa|dsa|ecdsa|ed25519)\b", "$1", KEYS, needs=re.compile(r"(?m)^[\s-]*(?:community\.crypto\.)?(?:openssl_privatekey|openssh_keypair):")),      # Ansible
     r("python", r"\bsecp256k1\.P(?:rivate|ublic)Key\(", "secp256k1", SIGNATURE, needs="import secp256k1"),
     # Already quantum-safe
     r("python java js go csharp rust config shell", r"\b(ML-KEM-?\d*|MLKEM\d+|X25519MLKEM768|mlkem768x25519\S*|sntrup761x25519\S*)\b", "$1", DONE, re.I),
@@ -299,17 +302,17 @@ ANNOTATED_SIZE = re.compile(r"\b(?:length|max)\s*[:=]\s*['\"]?(\d+)|(?:char|bina
 # Words with "sig" in them that aren't signatures: assignments, insights, signals, signers, signup
 NOT_SIG = re.compile(r"assign|design|insig|resign|signal|sigma|signer|sign_?(?:up|in|out|on)|signific|consign|sigint|sigterm", re.I)
 LENGTH_CHECKS = {
-    "python": r"\blen\(\s*(?:[\w.]+\(\s*)?(?:\w+\.)*\w*(?:sig|signature)\w*(?:\s*(?:,[^()]*)?\))?\s*\)\s*(?:==|!=|<=|>|(?:not\s+)?in\s*[(\[{])\s*(64|70|71|72|96|128|132|256|384|512)\b",
-    "js": r"\b(?:\w*(?:sig|signature)\w*|from\([^()]*(?:sig|signature)[^()]*\))\.(?:length|byteLength)\s*(?:===?|!==?|<=|>)\s*(64|70|71|72|96|128|132|256|384|512)\b",
-    "java": r"\b\w*(?:sig|signature)\w*(?:\(\))?\.length(?:\(\))?\s*(?:==|!=|<=|>)\s*(64|70|71|72|96|128|132|256|384|512)\b",
-    "go": r"\blen\(\s*(?:\w+\.)*\w*(?:sig|signature)\w*\s*\)\s*(?:==|!=|<=|>)\s*(ed25519\.SignatureSize|64|70|71|72|96|128|132|256|384|512)\b",
+    "python": r"\blen\(\s*(?:[\w.]+\(\s*)?(?:\w+\.)*\w*(?:sig|signature)\w*(?:\s*(?:,[^()]*)?\))?\s*\)\s*(?:==|!=|<=|>|(?:not\s+)?in\s*[(\[{])\s*(64|65|70|71|72|96|128|132|256|384|512)\b",
+    "js": r"\b(?:\w*(?:sig|signature)\w*|from\([^()]*(?:sig|signature)[^()]*\))\.(?:length|byteLength)\s*(?:===?|!==?|<=|>)\s*(64|65|70|71|72|96|128|132|256|384|512)\b",
+    "java": r"\b\w*(?:sig|signature)\w*(?:\(\))?\.length(?:\(\))?\s*(?:==|!=|<=|>)\s*(64|65|70|71|72|96|128|132|256|384|512)\b",
+    "go": r"\blen\(\s*(?:\w+\.)*\w*(?:sig|signature)\w*\s*\)\s*(?:==|!=|<=|>)\s*(ed25519\.SignatureSize|64|65|70|71|72|96|128|132|256|384|512)\b",
 }
-LENGTH_CHECKS["rust"] = r"\b(?:\w+\.)*\w*(?:sig|signature)\w*(?:\(\))?\.len\(\)\s*(?:==|!=|<=|>)\s*(64|70|71|72|96|128|132|256|384|512)\b"
+LENGTH_CHECKS["rust"] = r"\b(?:\w+\.)*\w*(?:sig|signature)\w*(?:\(\))?\.len\(\)\s*(?:==|!=|<=|>)\s*(64|65|70|71|72|96|128|132|256|384|512)\b"
 LENGTH_CHECKS["csharp"] = LENGTH_CHECKS["java"]      # .Length matches too, because capitals are ignored
 # The length kept in a constant: SIGNATURE_LENGTH = 64
 LENGTH_CONSTANT = re.compile(r"(?<![\w.])(\w*(?:sig|signature)_?(?:len|length|size|bytes))\s*(?::\s*\w+\s*)?=\s*(64|96|128|132|256|384|512)\b(?!\s*[*+<.])", re.I)
 # The same checks with the number first: 64 != len(signature)
-REVERSED_CHECKS = {lang: r"(?<![\w.])(64|70|71|72|96|128|132|256|384|512)\s*(?:===?|!==?|>=|<)\s*" + what for lang, what in {
+REVERSED_CHECKS = {lang: r"(?<![\w.])(64|65|70|71|72|96|128|132|256|384|512)\s*(?:===?|!==?|>=|<)\s*" + what for lang, what in {
     "python": r"len\(\s*(?:\w+\.)*\w*(?:sig|signature)\w*\s*\)", "go": r"len\(\s*(?:\w+\.)*\w*(?:sig|signature)\w*\s*\)",
     "js": r"(?:\w+\.)*\w*(?:sig|signature)\w*\.(?:length|byteLength)\b", "java": r"(?:\w+\.)*\w*(?:sig|signature)\w*(?:\(\))?\.length\b"}.items()}
 REVERSED_CHECKS["rust"] = REVERSED_CHECKS["js"].replace(r"(?:length|byteLength)\b", r"len\(\)")

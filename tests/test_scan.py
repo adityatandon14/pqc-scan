@@ -865,3 +865,21 @@ def test_a_named_pipe_does_not_hang_the_scan(tmp_path):
     os.mkfifo(tmp_path / "pipe.py"); (tmp_path / "a.py").write_text("x = 1")
     import subprocess, sys
     assert "1 file read" in subprocess.run([sys.executable, "-m", "quantum_safe_scan", str(tmp_path)], cwd=SHOP.parent.parent, capture_output=True, text=True, timeout=20).stdout
+
+
+@pytest.mark.parametrize("name, code, algorithm, job", [
+    ("csr.json", '{"CN": "x", "key": {"algo": "ecdsa", "size": 256}}', "ECDSA", "keys"), ("ca.json", '{"key": {"algo": "rsa", "size": 2048}}', "RSA", "keys"),      # cfssl
+    ("a.yml", "- name: key\n  community.crypto.openssl_privatekey:\n    path: a.pem\n    type: RSA\n    size: 4096\n", "RSA", "keys"), ("a.yml", "- openssh_keypair:\n    path: k\n    type: ed25519\n", "Ed25519", "keys"),      # Ansible
+    ("a.py", "from coincurve import PrivateKey\nPrivateKey().sign(m)", "secp256k1", "signature"), ("a.py", "from coincurve import PublicKey\nPublicKey.from_secret(s)", "secp256k1", "signature"),
+])
+def test_key_settings_for_cfssl_and_ansible_and_coincurve(tmp_path, name, code, algorithm, job): assert found(put(tmp_path, name, code)) == [(algorithm, job)]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.json", '{"compression": {"algo": "zstd"}, "note": "rsa"}'), ("a.yml", "- name: disk\n  mount:\n    type: RSA\n"), ("a.py", "from mylib import PrivateKey\nPrivateKey().sign(m)"), ("a.yml", "- openssl_privatekey_info:\n    path: a.pem\n- mount:\n    type: ext4\n")])
+def test_settings_that_only_look_like_those(tmp_path, name, code): assert found(put(tmp_path, name, code)) == []
+
+
+@pytest.mark.parametrize("name, code", [      # Ethereum signatures have one byte more, which says how to get the key back
+    ("a.go", "if len(sig) != 65 {"), ("a.py", "if len(signature) != 65: raise"), ("a.ts", "if (signature.length !== 65) throw e"), ("a.rs", "if signature.len() != 65 {"), ("A.java", "if (signature.length != 65) {")])
+def test_an_ethereum_signature_length_is_a_size_to_change(tmp_path, name, code): assert [(b.what, b.has) for b in put(tmp_path, name, code)["breaks"]] == [("code expects the old signature length", 65)]
