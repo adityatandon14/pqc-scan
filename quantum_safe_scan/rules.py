@@ -264,6 +264,17 @@ RULES = [
     r("rust", r"(?<!\w)(?:pkcs1v15|pss)::(?:Blinded)?(?:Signing|Verifying)Key::(?:<[^>]*>::)?(?:new|random|" + _MADE.removeprefix("(?:"), "RSA", SIGNATURE, needs=re.compile(r"\brsa::")), r("rust", r"\bRsaP(?:rivate|ublic)Key::(?:try_from|decode|read_)\w*\(", "RSA", KEYS),
     r("rust", r"(?<![\w:])(?:openssl::)?(?:sign::)?(?:Signer|Verifier)::new\w*\(", "RSA, ECDSA or Ed25519", SIGNATURE, needs=re.compile(r"\A(?![\s\S]*PKey::hmac\()[\s\S]*\bopenssl::(?:\{[^;]*)?\bsign\b")),      # the same class also makes HMACs
     r("js", r"\b(ed25519|ed448|x25519|x448|secp256k1|schnorr|p256|p384|p521)\.getPublicKey(?:Async)?\(", "$1", KEYS, needs="@noble/"),
+    # C#: BouncyCastle, jose-jwt, Windows CNG, NSec, Nethereum and Azure Key Vault
+    r("csharp", r"\bSignerUtilities\.(?:GetSigner|InitSigner)\(\s*\"([^\"]*(?:RSA|DSA|Ed25519|Ed448|PSS)[^\"]*)\"", "$1", SIGNATURE, re.I, needs="BouncyCastle"), r("csharp", r"\bGeneratorUtilities\.GetKeyPairGenerator\(\s*\"(\w+)\"", "$1", KEYS, needs="BouncyCastle"),
+    r("csharp", r"\bAgreementUtilities\.Get\w*Agreement\w*\(\s*\"(\w+)\"", "$1", SECRECY, needs="BouncyCastle"), r("csharp", r"\bnew\s+Rsa(?:Blinded)?Engine\(", "RSA", KEYS, needs="BouncyCastle"),
+    r("csharp", r"\bJwsAlgorithm\.(RS256|RS384|RS512|PS256|PS384|PS512|ES256|ES384|ES512|ES256K)\b", "$1 token", SIGNATURE, needs="Jose"), r("csharp", r"\bJweAlgorithm\.(RSA\w+|ECDH_ES\w*)\b", "$1", SECRECY, needs="Jose"),
+    r("csharp", r"\bCngAlgorithm\.ECDsa\w*", "ECDSA", SIGNATURE), r("csharp", r"\bCngAlgorithm\.ECDiffieHellman\w*", "ECDH", SECRECY), r("csharp", r"\bCngAlgorithm\.Rsa\b", "RSA", KEYS),
+    r("csharp", r"\bSignatureAlgorithm\.(Ed25519)\b", "$1", SIGNATURE, needs="NSec"), r("csharp", r"\bKeyAgreementAlgorithm\.(X25519)\b", "$1", SECRECY, needs="NSec"), r("csharp", r"\bnew\s+EthECKey\(|\bEthECKey\.GenerateKey\(", "secp256k1", SIGNATURE, needs="Nethereum"),
+    r("csharp", r"\.CreateRsaKey(?:Async)?\(", "RSA", KEYS, needs="Azure.Security.KeyVault"), r("csharp", r"\.CreateEcKey(?:Async)?\(", "elliptic curve", KEYS, needs="Azure.Security.KeyVault"),
+    # Java: web3j, Tink and JSch
+    r("java", r"\bKeys\.createEcKeyPair\(|\bECKeyPair\.create\(|\bCredentials\.create\(|\bSign\.sign(?:Prefixed)?Message\(", "secp256k1", SIGNATURE, needs="org.web3j"),
+    r("java", r"\bKeyTemplates\.get\(\s*\"((?:ECDSA|RSA_SSA|ED25519)\w*)\"", "$1", SIGNATURE, needs="crypto.tink"), r("java", r"\bKeyTemplates\.get\(\s*\"((?:ECIES|DHKEM_X25519|DHKEM_P\d+)\w*)\"", "$1", SECRECY, needs="crypto.tink"),
+    r("java", r"\bKeyPair\.genKeyPair\([^)]*\bKeyPair\.(RSA|DSA|ECDSA|ED25519)\b", "$1", KEYS, needs="jcraft"),
     # Ethereum wallets in TypeScript and Python, Noise handshakes, and key readers and builders of common token, SSH and PGP libraries
     r("js", _CALLED + r"(?:privateKeyToAccount|mnemonicToAccount|hdKeyToAccount|generatePrivateKey)\(", "secp256k1", SIGNATURE, needs=re.compile(r"['\"]viem/accounts['\"]")), r("python", r"\bkeys\.P(?:rivate|ublic)Key(?:\.from_\w+)?\(", "secp256k1", SIGNATURE, needs="eth_keys"),
     r("python js go rust java csharp", r"\bNoise_[A-Z][A-Z0-9]{0,3}(?:psk\d(?:\+psk\d)*)?_(25519|448)_", "X$1", SECRECY, needs="Noise_"),

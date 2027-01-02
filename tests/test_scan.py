@@ -1034,3 +1034,26 @@ def test_rust_keys_written_with_their_full_path(tmp_path, name, code, algorithm,
     ("a.ts", "const p = wallet.getPublicKey(k);"), ("a.rs", "fn key() -> p256::SecretKey { self.key }"),
 ])
 def test_other_rust_keys_are_left_alone(tmp_path, name, code): assert found(put(tmp_path, name, code)) == []
+
+
+@pytest.mark.parametrize("name, code, algorithm, job", [
+    ("A.cs", 'using Org.BouncyCastle.Security;\nvar s = SignerUtilities.GetSigner("SHA256withECDSA");', "SHA256withECDSA", "signature"), ("A.cs", 'using Org.BouncyCastle.Security;\nvar g = GeneratorUtilities.GetKeyPairGenerator("ECDSA");', "ECDSA", "keys"),
+    ("A.cs", "using Org.BouncyCastle.Crypto.Engines;\nvar e = new RsaEngine();", "RSA", "keys"), ("A.cs", 'using Org.BouncyCastle.Security;\nvar a = AgreementUtilities.GetBasicAgreement("ECDH");', "ECDH", "secrecy"),
+    ("A.cs", "using Jose;\nvar t = JWT.Encode(p, key, JwsAlgorithm.ES256);", "ES256 token", "signature"), ("A.cs", "using Jose;\nvar t = JWT.Encode(p, key, JweAlgorithm.RSA_OAEP_256, JweEncryption.A256GCM);", "RSA_OAEP_256", "secrecy"),
+    ("A.cs", "var k = CngKey.Create(CngAlgorithm.ECDsaP256);", "ECDSA", "signature"), ("A.cs", "var k = CngKey.Create(CngAlgorithm.ECDiffieHellmanP256);", "ECDH", "secrecy"),
+    ("A.cs", "using NSec.Cryptography;\nvar a = SignatureAlgorithm.Ed25519;", "Ed25519", "signature"), ("A.cs", "using NSec.Cryptography;\nvar a = KeyAgreementAlgorithm.X25519;", "X25519", "secrecy"),
+    ("A.cs", "using Nethereum.Signer;\nvar k = new EthECKey(priv);", "secp256k1", "signature"), ("A.cs", "using Azure.Security.KeyVault.Keys;\nvar k = await client.CreateRsaKeyAsync(o);", "RSA", "keys"),
+    ("A.java", "import org.web3j.crypto.*;\nvar k = Keys.createEcKeyPair();", "secp256k1", "signature"), ("A.java", "import org.web3j.crypto.Credentials;\nvar c = Credentials.create(pk);", "secp256k1", "signature"),
+    ("A.java", 'import com.google.crypto.tink.*;\nvar h = KeysetHandle.generateNew(KeyTemplates.get("ECDSA_P256"));', "ECDSA_P256", "signature"), ("A.java", 'import com.google.crypto.tink.*;\nvar t = KeyTemplates.get("ED25519");', "Ed25519", "signature"),
+    ("A.java", 'import com.google.crypto.tink.*;\nvar t = KeyTemplates.get("ECIES_P256_HKDF_HMAC_SHA256_AES128_GCM");', "ECIES_P256_HKDF_HMAC_SHA256_AES128_GCM", "secrecy"),
+    ("A.java", "import com.jcraft.jsch.*;\nvar k = KeyPair.genKeyPair(jsch, KeyPair.RSA);", "RSA", "keys"),
+])
+def test_csharp_and_java_libraries(tmp_path, name, code, algorithm, job): assert found(put(tmp_path, name, code)) == [(algorithm, job)]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("A.cs", "var e = new RsaEngine();"), ("A.cs", "using Jose;\nvar t = JWT.Encode(p, key, JwsAlgorithm.HS256);"), ("A.cs", "using Jose;\nvar t = JweAlgorithm.A256KW;"), ("A.cs", "var a = CngAlgorithm.Sha256;"), ("A.cs", "var a = SignatureAlgorithm.Ed25519Like;"),
+    ("A.cs", 'using Org.BouncyCastle.Security;\nvar g = GeneratorUtilities.GetKeyGenerator("AES");'), ("A.cs", "using Org.BouncyCastle.Security;\nvar s = MacUtilities.GetMac(\"HMACSHA256\");"), ("A.java", "var c = Credentials.create(user, pass);"),
+    ("A.java", 'import com.google.crypto.tink.*;\nvar t = KeyTemplates.get("AES256_GCM");'), ("A.java", "import org.web3j.crypto.Hash;\nvar h = Hash.sha3(b);"), ("A.java", "var k = KeyPair.genKeyPair(x);"),
+])
+def test_the_rest_of_those_libraries_is_left_alone(tmp_path, name, code): assert found(put(tmp_path, name, code)) == []
