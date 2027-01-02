@@ -202,7 +202,7 @@ def breaks(lines: list[str], lang: str, path: str, test: bool) -> list[Break]:
                     if m.start() > own: continue
                     rest = line[m.end():].split(",")[0] if lang == "sql" else call      # in SQL, "primary key" may belong to another column
                     column(n, kind, m[1], int(m[m.lastindex]), bool(rules.RAW.search(m[0])), rest, what)
-        if lang in rules.LENGTH_CHECKS and (m := re.search(rules.LENGTH_CHECKS[lang], line, re.I) or re.search(rules.REVERSED_CHECKS[lang], line, re.I)) and not rules.NOT_SIG.search(m[0]) and not macs & set(re.findall(r"\w+", m[0].lower())):
+        if lang in rules.LENGTH_CHECKS and (m := re.search(rules.LENGTH_CHECKS[lang], line, re.I) or re.search(rules.REVERSED_CHECKS[lang], line, re.I)) and not rules.NOT_SIG.search(m[0]) and not rules.SEVERAL.search(m[0]) and not macs & set(re.findall(r"\w+", m[0].lower())):
             add(n, "code expects the old signature length", int(m[1]) if m[1].isdigit() else 64, sizes.ML_DSA_65["signature"])
         elif lang in rules.LENGTH_CHECKS and not hmacs and (m := rules.LENGTH_CONSTANT.search(line)) and not rules.NOT_SIG.search(m[1]) and not rules.NOT_PUBLIC_KEY.search(m[1]):
             add(n, "code expects the old signature length", int(m[2]), sizes.ML_DSA_65["signature"])

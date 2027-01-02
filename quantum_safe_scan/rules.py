@@ -376,6 +376,10 @@ COLUMNS += [
     (("python",), r"\b(?:Add|Alter)Field\((?:(?!Field\().)*?(?<!\w)name\s*=\s*['\"]({name})['\"]\s*,\s*field\s*=\s*(?:\w+\.)*(?:Char|Binary)Field\((?:(?!Field\().)*?max_length\s*=\s*(\d+)"),
     (("python",), r"\(\s*['\"]({name})['\"]\s*,\s*(?:\w+\.)*(?:Char|Binary)Field\((?:(?!Field\().)*?max_length\s*=\s*(\d+)"),
 ]
+# Drizzle for SQLite, Exposed in Kotlin and ent in Go
+COLUMNS += [
+    (("js",), r"\b({name})\b\s*:\s*text\([^(){}]*\{[^{}]*\blength\s*:\s*(\d+)"), (("java",), r"\bva[lr]\s+({name})\b[^=\n]*=\s*(?:varchar|char|binary)\(\s*\"\w+\"\s*,\s*(\d+)"), (("go",), r"\bfield\.(?:String|Bytes)\(\"({name})\"\)[^\n]*?\.MaxLen\((\d+)\)"),
+]
 # Input checks that turn away anything longer: pydantic, zod and Mongoose
 INPUT_LIMITS = [
     (("python",), r"\b({name})\b\s*:[^=]+=\s*Field\((?:(?!Field\().)*?max_length\s*=\s*(\d+)"),
@@ -386,6 +390,11 @@ INPUT_LIMITS = [
     (("sql",), r"\b(?:octet_|char_|character_)?len(?:gth)?\(\s*[\"`\[]?({name})[\"`\]]?\s*\)\s*(?:<=|=|<)\s*(\d+)"),
     (("sql",), r"\b(?:octet_|char_|character_)?len(?:gth)?\(\s*[\"`\[]?({name})[\"`\]]?\s*\)\s*BETWEEN\s+\d+\s+AND\s+(\d+)"),
     (("js",), r"\b({name})\b\s*:\s*\{[^{}]*\bmax[lL]ength\s*:\s*(\d+)"),
+]
+# marshmallow, express-validator and TypeBox
+INPUT_LIMITS += [
+    (("python",), r"\b({name})\b\s*=\s*(?:\w+\.)*(?:Str|String)\((?:(?!fields\.).)*?\bLength\([^()]*?\b(?:max|equal)\s*=\s*(\d+)"), (("js",), r"\b(?:body|check|query|param|header)\(\s*['\"]({name})['\"][^;]*?\.isLength\(\s*\{[^{}]*\bmax\s*:\s*(\d+)"),
+    (("js",), r"\b({name})\b\s*:\s*(?:t|Type)\.(?:Optional\(\s*(?:t|Type)\.)?String\(\s*\{[^{}]*\bmaxLength\s*:\s*(\d+)"),
 ]
 # The same in an API schema: "signature": {"type": "string", "maxLength": 128}, or the YAML version over several lines
 SCHEMA_LIMITS = {
@@ -404,6 +413,7 @@ FLUENT = re.compile(r"\.Property(?:<(?P<type>[^>]+)>)?\(\s*(?:\w+\s*=>\s*\w+\.|\
 # NestJS: @MaxLength(128), or @Length(64, 128) with the smallest first. @Length(64) alone sets no upper limit.
 ANNOTATED_PLAIN = {"MaxLength": re.compile(r"\(\s*(\d+)"), "Length": re.compile(r"\(\s*\d+\s*,\s*(\d+)")}
 ANNOTATED_SIZE = re.compile(r"\b(?:length|max)\s*[:=]\s*['\"]?(\d+)|(?:char|binary)\((\d+)\)", re.I)
+SEVERAL = re.compile(r"(?:sigs|signatures)\s*(?:\(\))?\s*(?:\)|\.(?:length|len|size|bytelength)\b)", re.I)      # len(signatures) is how many there are
 # Words with "sig" in them that aren't signatures: assignments, insights, signals, signers, signup
 NOT_SIG = re.compile(r"assign|design|insig|resign|signal|sigma|signer|sign_?(?:up|in|out|on)|signific|consign|sigint|sigterm|(?:method|function|event)_?sig", re.I)
 LENGTH_CHECKS = {
@@ -439,6 +449,7 @@ HALVES["java"] = r"\bcopyOfRange\(\s*" + _SIG + r"\s*,\s*32\b|" + _SIG + r"\.sub
 # sig, msg = data[:64], data[64:]: takes an old signature off the front of a message
 _TAKEN = r"(?<![\w.])((?:\w*signature|\w*_sig|sig)(?:_?bytes)?)\b\s*(?:,\s*\w+\s*)*"
 CUT_OUT = {"python": _TAKEN + r"=\s*[\w.]+\[\s*(?:0\s*)?:\s*(64)\s*\]|(?<!\w)(?:self\.)?" + _TAKEN.removeprefix(r"(?<![\w.])") + r"=\s*(?:await\s+)?(?![\w.]*hmac)[\w.]+\.read(?:exactly)?\(\s*(64)\s*\)", "go": _TAKEN + r":?=\s*[\w.]+\[\s*(?:0\s*)?:\s*(64)\s*\]", "js": _TAKEN + r"=\s*[\w.]+\.(?:slice|subarray)\(\s*0\s*,\s*(64)\s*\)"}
+CUT_OUT["java"] = r"(?<![\w.])(?:\w*[sS]ignature|\w*[sS]ig)(?:[bB]ytes)?\s*=\s*(?:Arrays\.copyOf(?:Range)?\(\s*\w+\s*,\s*(?:0\s*,\s*)?|\w+\.copyOfRange\(\s*0\s*,\s*)(64)\s*\)"
 # signature = data[32:96], data[-64:] or data[i:i + 64]: the same from the middle or the end. The groups are where it starts, where it ends, and the size if it's written as i + 64
 _SLICE = {"python go": r":?=\s*[\w.]+\[\s*(-?\w+)\s*:\s*(?:(\d+)|\2\s*\+\s*(64))?\s*\]", "js": r"=\s*[\w.]+\.(?:slice|subarray)\(\s*(-?\w+)\s*(?:,\s*(?:(\d+)|\2\s*\+\s*(64))\s*)?\)"}
 CUT_FROM = {lang: _TAKEN + pattern for langs, pattern in _SLICE.items() for lang in langs.split()}
@@ -448,7 +459,7 @@ def cut_size(start: str, end: str | None, size: str | None) -> int:
     if end: return int(end) - int(start) if start.isdigit() else 0
     return -int(start) if re.fullmatch(r"-\d+", start) else 0
 BUFFERS = {"rust": r"\btype\s+(\w*Sig(?:nature)?(?:Bytes)?)\s*=\s*\[u8;\s*(\d+)\s*\]|\b(\w*sig(?:nature)?)\s*(?::\s*&?(?:mut\s+)?\[u8;|=\s*\[0(?:u8)?;)\s*(\d+)\s*\]", "js": r"\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*=\s*(?:new\s+Uint8Array|Buffer\.alloc(?:Unsafe)?)\(\s*(\d+)\s*\)", "go": r"\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*(?:\s|:?=)\s*\[(\d+)\]byte|\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*:?=\s*make\(\[\]byte,\s*(\d+)\)", "java": r"\bbyte\s*\[\]\s*(\w*(?:[sS]ig|[sS]ignature)\w*)\s*=\s*new\s+byte\s*\[\s*(\d+)\s*\]|\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*(?::\s*ByteArray\s*)?=\s*ByteArray\(\s*(\d+)\s*\)"}
-BUFFERS["csharp"] = BUFFERS["java"]
+BUFFERS["csharp"] = BUFFERS["java"] + r"|\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*=\s*stackalloc\s+byte\[(\d+)\]"
 # /^[0-9a-f]{128}$/ next to a signature. 64 hex characters is left out, because that's usually an HMAC.
 FIXED_PATTERN = re.compile(r"\[((?:0-9|a-f|A-F|a-z|A-Z|\\?[-+/_=]|\\w|\\d)+)\]\{(86|87|88|96|128|130|132)\}")
 RESPONSE_BUFFER = re.compile(r"^\s*(?:proxy|fastcgi|uwsgi|scgi|grpc)_buffer_size\s+(\d+)([km]?)\s*;", re.I)

@@ -1192,3 +1192,18 @@ def test_names_that_only_look_like_those(tmp_path, name, code): assert found(put
 
 
 def test_a_vpn_that_already_uses_the_new_key_exchange(tmp_path): assert found(put(tmp_path, "server.conf", "tls-groups X25519MLKEM768")) == [("X25519MLKEM768", "done")]
+
+
+@pytest.mark.parametrize("name, code, has", [
+    ("a.py", "class S(Schema):\n    signature = fields.Str(required=True, validate=validate.Length(max=128))", 128), ("a.js", "const t = sqliteTable('t', { signature: text('signature', { length: 128 }) })", 128), ("a.ts", "body: t.Object({ signature: t.String({ maxLength: 128 }) })", 128),
+    ("a.js", "app.post('/x', body('signature').isString().isLength({ min: 1, max: 132 }), h)", 132), ("a.go", 'field.String("signature").NotEmpty().MaxLen(128),', 128), ("A.kt", 'val signature = varchar("signature", 128)', 128),
+    ("A.java", "byte[] sig = Arrays.copyOfRange(d, 0, 64);", 64), ("A.java", "byte[] signature = Arrays.copyOf(d, 64);", 64), ("a.cs", "Span<byte> sig = stackalloc byte[64];", 64),
+])
+def test_limits_in_more_libraries(tmp_path, name, code, has): assert [b.has for b in put(tmp_path, name, code)["breaks"]] == [has]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.go", "if len(sigs) != 64 {"), ("a.py", "assert len(signatures) == 128"), ("a.js", "if (tx.signatures.length > 64) stop();"), ("a.rs", "if signatures.len() > 64 { return }"), ("a.py", "assert 64 == len(signatures)"),      # how many there are
+    ("a.py", "name = fields.Str(validate=validate.Length(max=128))"), ("a.js", "body('name').isLength({ max: 132 }); use(signature)"), ("A.java", "byte[] key = Arrays.copyOfRange(d, 0, 64);"), ("A.kt", 'val signatureName = varchar("name", 128)'), ("a.cs", "Span<byte> signal = stackalloc byte[64];"),
+])
+def test_counts_and_other_fields_are_not_limits(tmp_path, name, code): assert put(tmp_path, name, code)["breaks"] == []
