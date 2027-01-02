@@ -477,8 +477,8 @@ def test_length_rules_in_sql_and_go_tags(tmp_path, name, code, has): assert [b.h
 
 
 def test_says_which_languages_it_could_not_read(tmp_path):
-    (tmp_path / "P.php").write_text("openssl_sign($a, $b, $k);"); (tmp_path / "m.rs").write_text("fn main() {}"); (tmp_path / "n.rs").write_text("")
-    text = report.text(scan(tmp_path)); assert "0 uses" in text and "can't read these languages yet: Rust (2 files), PHP (1 file)" in text
+    (tmp_path / "P.php").write_text("openssl_sign($a, $b, $k);"); (tmp_path / "m.rb").write_text("puts 1"); (tmp_path / "n.rb").write_text("")
+    text = report.text(scan(tmp_path)); assert "0 uses" in text and "can't read these languages yet: Ruby (2 files), PHP (1 file)" in text
 
 
 ED25519 = "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g\n-----END PRIVATE KEY-----"      # the published example in RFC 8032
@@ -589,3 +589,58 @@ def test_a_signature_that_rows_are_looked_up_by_is_a_hash(tmp_path, rest): asser
     ",\n  id int,\n  PRIMARY KEY (id)\n);", ",\n  id int,\n  PRIMARY KEY (id, signature)\n);", ",\n  id int\n);\nCREATE TABLE u (\n  signature text,\n  PRIMARY KEY (signature)\n);", "\n);\nALTER TABLE other ADD PRIMARY KEY (signature);",
     "\n);\nCREATE INDEX t_idx ON t (signature);", "\n);\nCREATE UNIQUE INDEX o_idx ON other (signature);"])
 def test_another_key_or_table_does_not_hide_a_signature_column(tmp_path, rest): assert [b.has for b in put(tmp_path, "a.sql", "CREATE TABLE t (\n  signature varchar(128) NOT NULL" + rest)["breaks"]] == [128]
+
+
+@pytest.mark.parametrize("code, algorithm, job", [
+    ("let k = RsaPrivateKey::new(&mut rng, 2048)?;", "RSA", "keys"), ("let c = pk.encrypt(&mut rng, Oaep::new::<Sha256>(), m)?;", "RSA", "secrecy"), ("k.decrypt(Pkcs1v15Encrypt, &c)", "RSA", "secrecy"),
+    ("k.sign(Pkcs1v15Sign::new::<Sha256>(), &h)", "RSA", "signature"), ("use ed25519_dalek::SigningKey;\nlet k = SigningKey::generate(&mut OsRng);", "Ed25519", "signature"),
+    ("use p256::ecdsa::SigningKey;\nlet k = SigningKey::random(&mut OsRng);", "ECDSA", "signature"), ("use x25519_dalek::StaticSecret;\nlet k = StaticSecret::random_from_rng(OsRng);", "X25519", "secrecy"),
+    ("use p256::ecdh::EphemeralSecret;\nlet k = EphemeralSecret::random(&mut OsRng);", "ECDH", "secrecy"), ("let k = Ed25519KeyPair::from_pkcs8(d)?;", "Ed25519", "signature"),
+    ("UnparsedPublicKey::new(&signature::ECDSA_P256_SHA256_ASN1, k)", "ECDSA", "signature"), ("UnparsedPublicKey::new(&signature::RSA_PKCS1_2048_8192_SHA256, k)", "RSA", "signature"), ("agreement::EphemeralPrivateKey::generate(&agreement::X25519, &rng)", "X25519", "secrecy"),
+    ("let k = Rsa::generate(2048)?;", "RSA", "keys"), ("let k = EcKey::generate(&group)?;", "elliptic curve", "keys"), ("let k = PKey::generate_ed25519()?;", "Ed25519", "signature"), ("let k = PKey::generate_x25519()?;", "X25519", "secrecy"),
+    ("encode(&Header::new(Algorithm::RS256), &c, &k)", "RS256 token", "signature"), ("let k = EncodingKey::from_rsa_pem(pem)?;", "RSA", "keys"), ("let g = vec![kx_group::X25519, kx_group::SECP256R1];", "X25519", "secrecy"),
+    ('let alg = "ES256";', "ES256 token", "signature"), ("use rcgen::KeyPair;\nlet k = KeyPair::generate()?;", "elliptic curve", "keys")])
+def test_reads_rust(tmp_path, code, algorithm, job): assert (algorithm, job) in found(put(tmp_path, "a.rs", code))
+
+
+@pytest.mark.parametrize("code", [
+    "// RsaPrivateKey::new(&mut rng, 2048)", "/* Rsa::generate(2048) */", "fn f<'a>(x: &'a str) {} // it's Rsa::generate(2048) now", "encode(&Header::new(Algorithm::HS256), &c, &k)", "use rsa::RsaPrivateKey;",
+    "let k = SigningKey::generate(&mut OsRng);", 'bail!("only RS256 tokens are supported by this server");', "let g = vec![\n    kx_group::X25519MLKEM768,\n    kx_group::X25519,\n];", "let n = Ordering::Relaxed;", "/// Signs with `Algorithm::RS256`"])
+def test_leaves_other_rust_alone(tmp_path, code): assert [u for u in found(put(tmp_path, "a.rs", code)) if u[1] != "done"] == []
+
+
+@pytest.mark.parametrize("code, has", [
+    ("if sig.len() != 64 { return Err(e); }", [64]), ("struct S { signature: [u8; 64] }", [64]), ("let mut sig = [0u8; 64];", [64]), ("let (r, s) = (&sig[..32], &sig[32..]);", [64]), ("let s = signature.split_at(32);", [64]),
+    ("if signals.len() > 64 {}", []), ("let hash = [0u8; 64];", []), ("struct S { signature: Vec<u8> }", [])])
+def test_sizes_in_rust(tmp_path, code, has): assert [b.has for b in put(tmp_path, "a.rs", code)["breaks"]] == has
+
+
+def test_tests_at_the_end_of_a_rust_file_count_as_tests(tmp_path):
+    r = put(tmp_path, "a.rs", "fn k() { Rsa::generate(2048); }\n#[cfg(test)]\nmod tests {\n    fn t() { Rsa::generate(1024); }\n}\n")
+    assert [(u.line, u.test) for u in r["uses"]] == [(1, False), (4, True)]
+
+
+def test_rust_certificates_name_their_key(tmp_path):
+    for kind, want in (("RSA_SHA256", ("RSA", "keys")), ("ED25519", ("Ed25519", "signature")), ("ECDSA_P256_SHA256", ("elliptic curve", "keys"))):
+        assert found(put(tmp_path, "a.rs", f"use rcgen::KeyPair;\nlet k = KeyPair::generate_for(&PKCS_{kind})?;")) == [want]
+
+
+def test_a_key_pasted_into_rust_tests_counts_as_a_test(tmp_path):
+    assert [u.test for u in put(tmp_path, "a.rs", f'#[cfg(test)]\nmod tests {{\n    const K: &str = "{ED25519}";\n}}\n')["uses"]] == [True]
+
+
+def test_a_quote_mark_in_rust_does_not_hide_what_follows(tmp_path):
+    assert found(put(tmp_path, "a.rs", "let q = '\"'; // a mark\nlet s = r#\"say \"hi\" // not a comment\"#;\nlet k = Rsa::generate(2048)?;")) == [("RSA", "keys")]
+
+
+@pytest.mark.parametrize("code, algorithm, job", [
+    ("use elliptic_curve::ecdh::EphemeralSecret;\nlet k = EphemeralSecret::<NistP256>::random(&mut OsRng);", "ECDH", "secrecy"), ("let s = secret.diffie_hellman(&peer);", "ECDH", "secrecy"), ("let k = Rsa::from_public_components(n, e)?;", "RSA", "keys"),
+    ("vec![SignatureScheme::RSA_PSS_SHA256]", "RSA", "signature"), ("vec![SignatureScheme::ECDSA_NISTP256_SHA256]", "ECDSA", "signature"), ("vec![SignatureScheme::ED25519]", "Ed25519", "signature"), ("vec![NamedGroup::X25519]", "X25519", "secrecy"),
+    ("let k = russh_keys::key::KeyPair::generate_ed25519();", "Ed25519", "signature"), ("KeyPair::generate_rsa_for(&PKCS_RSA_SHA512, RsaKeySize::_4096)", "RSA", "keys")])
+def test_rust_calls_found_in_well_known_packages(tmp_path, code, algorithm, job): assert found(put(tmp_path, "a.rs", code)) == [(algorithm, job)]
+
+
+def test_an_rsa_pss_key_file_is_rsa(tmp_path): assert found(put(tmp_path, "k.pem", pem("PUBLIC KEY", "2a864886f70d01010a"))) == [("RSA-PSS", "signature")]
+
+
+def test_a_public_key_it_cannot_read_is_not_called_private(tmp_path): assert found(put(tmp_path, "k.pem", pem("PUBLIC KEY", "2a030405")))[0][0] == "public key, type not readable"

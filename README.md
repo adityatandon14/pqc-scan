@@ -54,7 +54,7 @@ REPLACE NEXT: signatures, which can be forged once a large quantum computer exis
 NIST's dates for RSA, ECDSA, EdDSA and Diffie-Hellman: deprecated after 2030, not allowed after 2035 (NIST IR 8547).
 ```
 
-It reads Python, Jupyter notebooks, Java, Kotlin, JavaScript, TypeScript, Go, C#, shell scripts, Makefiles, Dockerfiles, SQL, Prisma, Terraform, YAML, JSON, `.env` files, nginx, Apache and HAProxy settings, SSH settings and key files. Templates such as `nginx.conf.template` and scripts with no file ending count too. It can't read Rust, C, PHP, Ruby or Swift yet. If it meets them, it says how many files it didn't check. It skips comments, sentences in error messages, HMACs and other things quantum computers don't break.
+It reads Python, Jupyter notebooks, Java, Kotlin, JavaScript, TypeScript, Go, C#, Rust, shell scripts, Makefiles, Dockerfiles, SQL, Prisma, Terraform, YAML, JSON, `.env` files, nginx, Apache and HAProxy settings, SSH settings and key files. Templates such as `nginx.conf.template` and scripts with no file ending count too. It can't read C, PHP, Ruby or Swift yet. If it meets them, it says how many files it didn't check. It skips comments, sentences in error messages, HMACs and other things quantum computers don't break.
 
 ## Stop new ones in CI
 
@@ -83,9 +83,9 @@ In January 2027, rules were added for common token, TLS and SSH libraries in Jav
 
 Key files that only say `PRIVATE KEY` or `PUBLIC KEY` are opened to see which algorithm they're for. There are 89 in those projects. OpenSSL gave the same answer for all 79 it could read. The rest are six ML-DSA keys, which that version of OpenSSL doesn't know, and four locked with a password.
 
-C# was added in January 2027. One of the 30 projects is written in it. pqc-scan finds 36 uses there, all 36 were read, and all were real.
+C# was added in January 2027. One of the 30 projects is written in it. pqc-scan finds 36 uses there, all 36 were read, and all were real. Rust was added the same month. It finds 37 places in those projects, all in one of them, and all 37 were read and are real. In five well-known Rust packages (jsonwebtoken, rcgen, rsa, josekit and russh), 88 findings were read. All were real, and one had the wrong name, which is fixed.
 
-There's no such check for Java, JavaScript or C#. Those have unit tests only.
+There's no such check of what it misses in Java, JavaScript, C# or Rust.
 
 **The size list is less exact.** In the same 30 projects it has 11 findings outside test folders. All 11 were read. Six are right: two length checks on Ed25519 signatures, three columns for login tokens and one for a public key. Five are wrong, all in one project (Ory Hydra): its `signature` column holds a secret-key code (an HMAC), which quantum computers don't break. Eight more like those are now skipped, because the table uses the column as its key. So look at each one before you change anything.
 

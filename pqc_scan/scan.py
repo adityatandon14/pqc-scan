@@ -6,7 +6,7 @@ import json
 import os
 import re
 from collections import Counter
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from . import rules, sizes
@@ -30,6 +30,9 @@ def strip_comments(text: str, lang: str) -> list[str]:
     """Blanks out comments but keeps line numbers. Strings survive, because 'RS256' in a string is a real finding."""
     if lang in ("java", "js", "go", "csharp", "prisma"):
         token = re.compile(r"\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|//[^\n]*|/\*.*?\*/", re.S)
+        text = token.sub(lambda m: re.sub(r"[^\n]", " ", m[0]) if m[0].startswith("/") else m[0], text)
+    elif lang == "rust":      # 'a is a lifetime, not the start of a string
+        token = re.compile(r"r(#*)\".*?\"\1|\"(?:\\.|[^\"\\])*\"|'(?:\\[^\n']+|\\'|[^'\\\n])'|//[^\n]*|/\*.*?\*/", re.S)
         text = token.sub(lambda m: re.sub(r"[^\n]", " ", m[0]) if m[0].startswith("/") else m[0], text)
     elif lang == "python":
         token = re.compile(r"(?P<doc>^[ \t]*[rRbBuU]{0,2}(?:\"\"\".*?\"\"\"|'''.*?'''))|\"\"\".*?\"\"\"|'''.*?'''|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'|(?P<hash>#[^\n]*)", re.S | re.M)
@@ -87,11 +90,11 @@ def uses(lines: list[str], lang: str, path: str, test: bool) -> list[Use]:
                 if lang == "shell" and SAYS.match(line): continue
                 if lang not in ("json", "shell") and is_prose(line, m.start(1) if m.groups() and m[1] else m.start(), rule.job == rules.DONE):
                     continue
-                if rule.job == rules.SECRECY and lang in ("go", "java", "js", "python", "csharp") and re.search(r"TLS_|DHE|tls\.", m[0]):
+                if rule.job == rules.SECRECY and lang in ("go", "java", "js", "python", "csharp", "rust") and re.search(r"TLS_|DHE|tls\.|kx_group|NamedGroup", m[0]):
                     opens, whole = list_around(lines, n)
-                    if SWITCHED_OFF.search(opens) or ("tls.C" in m[0] or "tls.X" in m[0]) and "MLKEM" in whole: continue      # turned off, or already paired with ML-KEM
+                    if SWITCHED_OFF.search(opens) or ("tls.C" in m[0] or "tls.X" in m[0] or "kx_group" in m[0] or "NamedGroup" in m[0]) and "MLKEM" in whole: continue      # turned off, or already paired with ML-KEM
                 name = rule.algorithm.replace("$1", m.group(1).strip() if m.groups() else "")
-                if lang in ("shell", "config", "go", "csharp"): name = rules.SPELLING.get(name, name)
+                if lang in ("shell", "config", "go", "csharp", "rust"): name = rules.SPELLING.get(name, name)
                 if rule.job == rules.SECRECY and re.search(r"mlkem|ml-kem|sntrup", name, re.I):
                     continue                                            # a hybrid list: the DONE rule reports it
                 if (name, rule.job) not in seen:
@@ -119,7 +122,7 @@ def key_files(lines: list[str], path: str, test: bool, pasted: bool = False) -> 
             try: start = base64.b64decode(body[:400])
             except ValueError: start = b""
             name, job = next((v for k, v in rules.SSH_TYPES.items() if k in start), ("SSH key, type not readable", rules.KEYS))
-        else: name, job = next((v for k, v in rules.KEY_TYPES.items() if bytes([6, len(k) // 2]) + bytes.fromhex(k) in start), ("private key, type not readable", rules.KEYS))
+        else: name, job = next((v for k, v in rules.KEY_TYPES.items() if bytes([6, len(k) // 2]) + bytes.fromhex(k) in start), (("public" if "PUBLIC" in m[0] else "private") + " key, type not readable", rules.KEYS))
         if pasted and "not readable" in name and "ENCRYPTED" not in m[0]: continue      # made-up text in a test or a guide
         out.append(Use(path, text.count("\n", 0, m.start()) + 1, name, job, m[0].split("\n")[0][:160], test))
     return out
@@ -132,6 +135,13 @@ def whole_call(lines: list[str], n: int, most: int = 8) -> str:
         if sum(map(out.count, "({")) <= sum(map(out.count, ")}")): break
         out += " " + line.strip()
     return out
+
+
+def tests_start(lines: list[str]) -> int | None:
+    """Rust keeps its tests at the end of the file they test. The line they start on, if there are any."""
+    text = "\n".join(lines)
+    m = re.search(r"(?m)^\s*#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub\s+)?mod\s+\w+\s*\{", text)
+    return text.count("\n", 0, m.start()) + 1 if m else None
 
 
 def looked_up_by(text: str) -> list[tuple[int, int]]:
@@ -252,8 +262,11 @@ def scan(root: str | Path) -> dict:
         except (OSError, ValueError): content = None
         if content is None: unread.append(rel); continue
         files += 1; lines = strip_comments(content, lang)
-        if lang == "pem" or " KEY-----" in content: found += key_files(lines, rel, test, pasted=lang != "pem")
-        found += uses(lines, lang, rel, test); broken += breaks(lines, lang, rel, test)
+        keys = key_files(lines, rel, test, pasted=lang != "pem") if lang == "pem" or " KEY-----" in content else []
+        here, small = keys + uses(lines, lang, rel, test), breaks(lines, lang, rel, test)
+        if lang == "rust" and (starts := tests_start(lines)):
+            here, small = ([replace(x, test=True) if x.line >= starts else x for x in group] for group in (here, small))
+        found += here; broken += small
     return {"root": str(root), "files": files, "uses": found, "breaks": broken, "unread": unread, "unsupported": dict(unsupported.most_common())}
 
 

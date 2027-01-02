@@ -10,12 +10,12 @@ import re
 from dataclasses import dataclass
 
 SECRECY, SIGNATURE, KEYS, DONE = "secrecy", "signature", "keys", "done"
-CODE = {".py": "python", ".ipynb": "python", ".java": "java", ".kt": "java", ".scala": "java", ".js": "js", ".mjs": "js", ".cjs": "js", ".jsx": "js", ".ts": "js", ".mts": "js", ".tsx": "js", ".go": "go", ".cs": "csharp", ".razor": "csharp", ".cshtml": "csharp"}
+CODE = {".py": "python", ".ipynb": "python", ".java": "java", ".kt": "java", ".scala": "java", ".js": "js", ".mjs": "js", ".cjs": "js", ".jsx": "js", ".ts": "js", ".mts": "js", ".tsx": "js", ".go": "go", ".cs": "csharp", ".razor": "csharp", ".cshtml": "csharp", ".rs": "rust"}
 CONFIG = {".conf": "config", ".cnf": "config", ".yml": "config", ".yaml": "config", ".tf": "config", ".properties": "config", ".toml": "config", ".ini": "config", ".xml": "config",
           ".cfg": "config", ".nginx": "config", ".vhost": "config", ".hcl": "config", ".tfvars": "config", ".tpl": "config"}
 OTHER = {".sql": "sql", ".prisma": "prisma", ".json": "json", ".jsonc": "json", ".json5": "json", ".mk": "shell", ".p8": "pem", ".csr": "pem", ".pub": "pem", ".pem": "pem", ".crt": "pem", ".key": "pem", ".cer": "pem", ".sh": "shell", ".bash": "shell", ".zsh": "shell", ".dockerfile": "shell"}
 # Code it can't read yet. The report says so, because "0 uses" would look like good news.
-UNSUPPORTED = {".rs": "Rust", ".rb": "Ruby", ".php": "PHP", ".swift": "Swift", ".m": "Objective-C", ".c": "C or C++", ".cc": "C or C++", ".cpp": "C or C++", ".cxx": "C or C++", ".h": "C or C++", ".hpp": "C or C++",
+UNSUPPORTED = {".rb": "Ruby", ".php": "PHP", ".swift": "Swift", ".m": "Objective-C", ".c": "C or C++", ".cc": "C or C++", ".cpp": "C or C++", ".cxx": "C or C++", ".h": "C or C++", ".hpp": "C or C++",
                ".ex": "Elixir", ".exs": "Elixir", ".erl": "Erlang", ".dart": "Dart", ".vue": "Vue", ".svelte": "Svelte", ".ps1": "PowerShell", ".vb": "Visual Basic", ".pl": "Perl", ".groovy": "Groovy"}
 LANGUAGE = {**CODE, **CONFIG, **OTHER}
 
@@ -53,7 +53,7 @@ RULES = [
     r("python", r"(?<![\w.])OAEP\(", "RSA", SECRECY, needs="hazmat.primitives.asymmetric"), r("python", r"(?<![\w.])(?:PSS|PKCS1v15)\(", "RSA", SIGNATURE, needs="hazmat.primitives.asymmetric"),
     r("python", r"(?<![\w.])generate_private_key\(", "RSA or elliptic curve", KEYS, needs="hazmat.primitives.asymmetric"),
     # SSH spells its key exchange out in plain text, which also catches hand-written Diffie-Hellman
-    r("python java js go csharp config", r"['\"\s,](diffie-hellman-group[\w-]+|ecdh-sha2-nistp\d+|curve25519-sha256(?:@libssh\.org)?)['\"\s,]", "$1", SECRECY),
+    r("python java js go csharp rust config", r"['\"\s,](diffie-hellman-group[\w-]+|ecdh-sha2-nistp\d+|curve25519-sha256(?:@libssh\.org)?)['\"\s,]", "$1", SECRECY),
     r("python", r"(?<![\w.])rsa\.encrypt\(|(?<![\w.])rsa\.decrypt\(", "RSA", SECRECY, needs="import rsa\n"), r("python", r"(?<![\w.])rsa\.(?:sign|verify)\(", "RSA", SIGNATURE, needs="import rsa\n"),
     r("python", r"\bALGORITHMS\.(RS256|RS384|RS512|ES256|ES384|ES512)\b", "$1 token", SIGNATURE), r("python", r"\bALGORITHMS\.(RSA_OAEP(?:_256)?|RSA1_5|ECDH_ES\w*)\b", "$1", SECRECY),      # python-jose
     r("python", r"\bcrypto\.TYPE_(RSA|DSA)\b", "$1", KEYS), r("python", r"\b(?:JsonWebKey|JWK)\.generate(?:_key)?\((?:kty\s*=\s*)?['\"](RSA|EC|OKP)['\"]", "$1", KEYS),      # pyOpenSSL, Authlib, jwcrypto
@@ -103,10 +103,20 @@ RULES = [
     r("csharp", r"\bSecurityAlgorithms\.RsaSha(\d+)", "RS$1 token", SIGNATURE), r("csharp", r"\bSecurityAlgorithms\.RsaSsaPssSha(\d+)", "PS$1 token", SIGNATURE), r("csharp", r"\bSecurityAlgorithms\.EcdsaSha(\d+)", "ES$1 token", SIGNATURE),
     r("csharp", r"\bnew\s+((?:RS|PS|ES)\d{3})Algorithm\(", "$1 token", SIGNATURE), r("csharp", r"\bnew\s+(Ed25519|X25519|Rsa|EC|DH)KeyPairGenerator\(", "$1", KEYS),      # JWT.NET and BouncyCastle
     r("csharp", r"\bnew\s+(?:X25519|ECDH\w*|DH)Agreement\(", "ECDH", SECRECY, needs="BouncyCastle"), r("csharp", r"\b(MLKem|MLDsa)\.(?:GenerateKey|Import\w+)\((?!.*ML(?:Kem|Dsa)\d)", "$1", DONE),
+    # Rust
+    r("rust", r"\bRsaPrivateKey::(?:new|from_\w+)\w*\(|\bRsaPublicKey::(?:new|from_\w+)\(|(?<!\w)Rsa::(?:generate|from_public_components|from_private_components|private_key_from|public_key_from)\w*\(|\bRsaKeyPair::\w+\(|\b(?:En|De)codingKey::from_rsa_\w+\(", "RSA", KEYS),
+    r("rust", r"\bOaep::new|^(?!\s*(?:pub\s+)?use\b).*?\bPkcs1v15Encrypt\b", "RSA", SECRECY), r("rust", r"\bPkcs1v15Sign::new|\bPss::new|\bsignature::RSA_P\w+", "RSA", SIGNATURE),
+    r("rust", r"\b(?:SigningKey|Keypair)::(?:generate|from_\w+)\(", "Ed25519", SIGNATURE, needs="ed25519_dalek"), r("rust", r"\bSigningKey::(?:random|from_\w+)\(", "ECDSA", SIGNATURE, needs="::ecdsa"),
+    r("rust", r"\bEd25519KeyPair::\w+\(|\bsignature::ED25519\b|\bPKey::generate_ed25519\(|\b(?:En|De)codingKey::from_ed_\w+\(", "Ed25519", SIGNATURE), r("rust", r"\bEcdsaKeyPair::\w+\(|\bsignature::ECDSA_\w+", "ECDSA", SIGNATURE),
+    r("rust", r"\b(?:EphemeralSecret|ReusableSecret|StaticSecret)::(?:random|from)\w*\(", "X25519", SECRECY, needs="x25519_dalek"), r("rust", r"\bEphemeralSecret::(?:<[^>]*>::)?random\(", "ECDH", SECRECY, needs="::ecdh"), r("rust", r"\.diffie_hellman\(", "ECDH", SECRECY),
+    r("rust", r"\bagreement::(X25519)\b", "$1", SECRECY), r("rust", r"\bagreement::ECDH_\w+", "ECDH", SECRECY), r("rust", r"\bPKey::generate_x25519\(", "X25519", SECRECY), r("rust", r"\bDh::(?:generate_params|from_\w+|get_\w+)\(", "Diffie-Hellman", SECRECY),
+    r("rust", r"\bEcKey::(?:generate|from_\w+|private_key_from\w*)\(|\b(?:En|De)codingKey::from_ec_\w+\(", "elliptic curve", KEYS), r("rust", r"\bKeyPair::generate\w*\((?!.*PKCS_(?:RSA|ED25519))", "elliptic curve", KEYS, needs="rcgen"),
+    r("rust", r"\bKeyPair::generate\w*\(.*?PKCS_(RSA)", "$1", KEYS), r("rust", r"\bKeyPair::(?:generate\w*\(.*?PKCS_ED25519|generate_ed25519\()", "Ed25519", SIGNATURE),
+    r("rust", r"\bAlgorithm::(RS256|RS384|RS512|PS256|PS384|PS512|ES256|ES384|EdDSA)\b", "$1 token", SIGNATURE), r("rust", r"\bSignatureScheme::(RSA|ECDSA|ED25519)", "$1", SIGNATURE), r("rust", r"\b(?:kx_group|NamedGroup)::(X25519|SECP256R1|SECP384R1)\b", "$1", SECRECY),      # rustls
     # Encrypted tokens (JWE)
-    r("python java js go csharp", r"['\"](RSA-OAEP(?:-\d+)?|RSA1_5|ECDH-ES(?:\+A\d+KW)?)['\"]", "$1", SECRECY),
+    r("python java js go csharp rust", r"['\"](RSA-OAEP(?:-\d+)?|RSA1_5|ECDH-ES(?:\+A\d+KW)?)['\"]", "$1", SECRECY),
     # Signed tokens, in any code or settings file
-    r("python java js go csharp config", r"['\"=:\s\[,](RS256|RS384|RS512|PS256|PS384|PS512|ES256|ES384|ES512|ES256K|EdDSA)['\"\s\],;]", "$1 token", SIGNATURE),
+    r("python java js go csharp rust config", r"['\"=:\s\[,](RS256|RS384|RS512|PS256|PS384|PS512|ES256|ES384|ES512|ES256K|EdDSA)['\"\s\],;]", "$1 token", SIGNATURE),
     r("config", r"[=:\s,](RS256|RS384|RS512|PS256|PS384|PS512|ES256|ES384|ES512|ES256K|EdDSA)$", "$1 token", SIGNATURE),      # alg: RS256, with nothing after it
     r("js", r"`(RS256|RS384|RS512|PS256|PS384|PS512|ES256|ES384|ES512|ES256K|EdDSA)`", "$1 token", SIGNATURE),
     r("java", r"\b(?:JWSAlgorithm|SignatureAlgorithm|Jwts\.SIG)\.(?:Family\.)?(RS256|RS384|RS512|PS256|PS384|PS512|ES256|ES384|ES512|ES256K|EdDSA)\b", "$1 token", SIGNATURE),
@@ -114,9 +124,9 @@ RULES = [
     # TLS and SSH settings made in code. A list that already has an ML-KEM pair in it is fine.
     r("go", r"^(?!.*MLKEM).*?\btls\.(CurveP256|CurveP384|CurveP521|X25519)\b", "$1", SECRECY),
     r("python", r"\.set_ecdh_curve\(", "ECDH", SECRECY),
-    r("python java js go csharp", r"\bTLS_(ECDHE|DHE)_(?:RSA|ECDSA|DSS)_WITH_", "$1", SECRECY),
-    r("python java js go csharp config", r"(?<![!\w-])(?:tls\.)?TLS_RSA_WITH_|(?<![!\w-])kRSA\b", "RSA key exchange", SECRECY),
-    r("python java js go csharp", r"['\":+\s](ECDHE|DHE)(?:-(?:RSA|ECDSA)-|\+(?:AES|CHACHA))", "$1", SECRECY),      # OpenSSL's names for them
+    r("python java js go csharp rust", r"\bTLS_(ECDHE|DHE)_(?:RSA|ECDSA|DSS)_WITH_", "$1", SECRECY),
+    r("python java js go csharp rust config", r"(?<![!\w-])(?:tls\.)?TLS_RSA_WITH_|(?<![!\w-])kRSA\b", "RSA key exchange", SECRECY),
+    r("python java js go csharp rust", r"['\":+\s](ECDHE|DHE)(?:-(?:RSA|ECDSA)-|\+(?:AES|CHACHA))", "$1", SECRECY),      # OpenSSL's names for them
     r("python", r"\b(RSA|ECDSA|Ed25519)Key\.(?:generate|from_private_key(?:_file)?)\(", "$1", KEYS, needs="paramiko"),
     # Servers and infrastructure
     r("config", r"\bssl_ecdh_curve\s+([^;]+);", "$1", SECRECY), r("config", r"^\s*KexAlgorithms[\s=]+\"?([^\s\"-][^\s\"]*)", "$1", SECRECY, re.I),      # a list that starts with - takes algorithms away
@@ -139,11 +149,11 @@ RULES = [
     r("json", r"\"(RSA-OAEP(?:-\d+)?|RSA1_5|ECDH-ES(?:\+A\d+KW)?)\"(?!\s*:)", "$1", SECRECY),
     r("json", r"\"(ML-DSA-\d+|ML-KEM-\d+)\"(?!\s*:)", "$1", DONE),
     # Cloud key services: AWS KMS and Google Cloud KMS, in code or in settings
-    r("python java js go csharp config json", r"(?<![\w-])['\"]?(RSAES_OAEP_SHA_(?:1|256))\b", "$1", SECRECY, needs="RSAES_OAEP"),
-    r("python java js go csharp config json", r"(?<![\w-])['\"]?(RSASSA_(?:PSS|PKCS1_V1_5)_SHA_\d{3}|ECDSA_SHA_\d{3}|ED25519_SHA_512)\b", "$1", SIGNATURE, needs="_SHA_"),
-    r("python java js go csharp config json", r"\b(?:KeySpec|CustomerMasterKeySpec|KeyPairSpec|key_spec|keySpec)(?:['\"]?\s*[:=]\s*['\"]?|\.)(RSA_\w+)", "$1", KEYS, needs="RSA_"),
-    r("python java js go csharp config json", r"\b(?:KeySpec|CustomerMasterKeySpec|KeyPairSpec|key_spec|keySpec)(?:['\"]?\s*[:=]\s*['\"]?|\.)(ECC_\w+)", "$1", KEYS, needs="ECC_"),
-    r("python java js go csharp", r"['\"._]((?:RSA|EC)_SIGN_\w*\d\w*)\b", "$1", SIGNATURE, needs="_SIGN_"), r("python java js go csharp", r"['\"._](RSA_DECRYPT_OAEP_\w+)\b", "$1", SECRECY, needs="RSA_DECRYPT"),
+    r("python java js go csharp rust config json", r"(?<![\w-])['\"]?(RSAES_OAEP_SHA_(?:1|256))\b", "$1", SECRECY, needs="RSAES_OAEP"),
+    r("python java js go csharp rust config json", r"(?<![\w-])['\"]?(RSASSA_(?:PSS|PKCS1_V1_5)_SHA_\d{3}|ECDSA_SHA_\d{3}|ED25519_SHA_512)\b", "$1", SIGNATURE, needs="_SHA_"),
+    r("python java js go csharp rust config json", r"\b(?:KeySpec|CustomerMasterKeySpec|KeyPairSpec|key_spec|keySpec)(?:['\"]?\s*[:=]\s*['\"]?|\.)(RSA_\w+)", "$1", KEYS, needs="RSA_"),
+    r("python java js go csharp rust config json", r"\b(?:KeySpec|CustomerMasterKeySpec|KeyPairSpec|key_spec|keySpec)(?:['\"]?\s*[:=]\s*['\"]?|\.)(ECC_\w+)", "$1", KEYS, needs="ECC_"),
+    r("python java js go csharp rust", r"['\"._]((?:RSA|EC)_SIGN_\w*\d\w*)\b", "$1", SIGNATURE, needs="_SIGN_"), r("python java js go csharp rust", r"['\"._](RSA_DECRYPT_OAEP_\w+)\b", "$1", SECRECY, needs="RSA_DECRYPT"),
     r("go", r"\btypes\.SigningAlgorithmSpec(Ecdsa|Rsassa)\w+", "$1", SIGNATURE, needs="SigningAlgorithmSpec"), r("go", r"\btypes\.(?:KeySpec|CustomerMasterKeySpec|DataKeyPairSpec)(Rsa|Ecc)\w+", "$1", KEYS, needs="Spec"),
     # A Java signature name kept in a constant, and passkeys, which name their algorithm by number
     r("java", r"\"(SHA\d+with(?:RSA|ECDSA|DSA)(?:andMGF1)?)\"", "$1", SIGNATURE, needs="with"),
@@ -156,11 +166,11 @@ RULES = [
     r("shell config", r"--(?:key-spec|customer-master-key-spec)[\s=]+['\"]?((?:RSA|ECC)_\w+)", "$1", KEYS, needs="key-spec"),
     r("shell", r"['\"=:\s,](RS256|RS384|RS512|PS256|PS384|PS512|ES256|ES384|ES512|ES256K|EdDSA)(?=['\"\s,;]|$)", "$1 token", SIGNATURE),
     # Already quantum-safe
-    r("python java js go csharp config shell", r"\b(ML-KEM-?\d*|MLKEM\d+|X25519MLKEM768|mlkem768x25519\S*|sntrup761x25519\S*)\b", "$1", DONE, re.I),
-    r("python java js go csharp config shell", r"\b(ML-DSA-?\d*|MLDSA\d+|SLH-DSA[-\w]*)\b", "$1", DONE, re.I),
+    r("python java js go csharp rust config shell", r"\b(ML-KEM-?\d*|MLKEM\d+|X25519MLKEM768|mlkem768x25519\S*|sntrup761x25519\S*)\b", "$1", DONE, re.I),
+    r("python java js go csharp rust config shell", r"\b(ML-DSA-?\d*|MLDSA\d+|SLH-DSA[-\w]*)\b", "$1", DONE, re.I),
 ]
 
-SPELLING = {"rsa": "RSA", "Rsa": "RSA", "Rsassa": "RSA", "ecdsa": "ECDSA", "Ecdsa": "ECDSA", "dsa": "DSA", "ed25519": "Ed25519", "ec": "elliptic curve", "p": "elliptic curve", "ed": "Ed25519", "EC": "elliptic curve", "Ecc": "elliptic curve"}      # one name for each, so the report counts them together
+SPELLING = {"rsa": "RSA", "Rsa": "RSA", "Rsassa": "RSA", "ecdsa": "ECDSA", "Ecdsa": "ECDSA", "dsa": "DSA", "ed25519": "Ed25519", "ED25519": "Ed25519", "ec": "elliptic curve", "p": "elliptic curve", "ed": "Ed25519", "EC": "elliptic curve", "Ecc": "elliptic curve"}      # one name for each, so the report counts them together
 NAMES = {"signature": r"(?:\w*_)?(?:signature|sig)(?:_\w+)?|\w*[sS]ignature", "public key": r"(?:\w*_)?(?:public_?key|pub_?key)(?:_\w+)?|\w*[pP]ublicKey", "token": r"(?:\w*_)?(?:jwt|access_token|id_token|auth_token)|\w*(?:Jwt|AccessToken|IdToken|AuthToken)"}
 # Names that say the value is an HMAC or a hash. Quantum computers don't break those, so their columns can stay.
 NOT_PUBLIC_KEY = re.compile(r"hmac|webhook|(?:method|function|type|call)_?signature|designature|e?mail_?signature|hash|digest|checksum|(?:token|code|cookie|session|url|request|challenge)_?signature", re.I)
@@ -169,7 +179,7 @@ KEY_FILE = re.compile(r"-----BEGIN (?:ENCRYPTED |OPENSSH )?(?:PRIVATE|PUBLIC) KE
 KEY_IN_CODE = re.compile(r"-----BEGIN (?:ENCRYPTED |OPENSSH )?(?:PRIVATE|PUBLIC) KEY-----((?:[A-Za-z0-9+/=]|\\[nr]|[\s\"',`])*)")
 PASTED_KEY = re.compile(r"-----BEGIN (?P<kind>RSA|EC|DSA) PRIVATE KEY-----(?:\\[nr]|[\s\"'+,`])*[A-Za-z0-9+/]{16}")
 SSH_TYPES = {b"ssh-rsa": ("RSA", KEYS), b"ecdsa-sha2-": ("ECDSA", KEYS), b"ssh-ed25519": ("Ed25519", KEYS), b"ssh-dss": ("DSA", KEYS)}      # OpenSSH writes the name out
-KEY_TYPES = {"2a864886f70d010101": ("RSA", KEYS), "2a8648ce3d0201": ("elliptic curve", KEYS), "2a8648ce380401": ("DSA", SIGNATURE), "2a864886f70d010301": ("Diffie-Hellman", SECRECY),
+KEY_TYPES = {"2a864886f70d010101": ("RSA", KEYS), "2a864886f70d01010a": ("RSA-PSS", SIGNATURE), "2a8648ce3d0201": ("elliptic curve", KEYS), "2a8648ce380401": ("DSA", SIGNATURE), "2a864886f70d010301": ("Diffie-Hellman", SECRECY),
              "2b656e": ("X25519", SECRECY), "2b656f": ("X448", SECRECY), "2b6570": ("Ed25519", SIGNATURE), "2b6571": ("Ed448", SIGNATURE),
              **{f"6086480165030403{n}": (f"ML-DSA-{size}", DONE) for n, size in (("11", 44), ("12", 65), ("13", 87))},
              **{f"6086480165030404{n}": (f"ML-KEM-{size}", DONE) for n, size in (("01", 512), ("02", 768), ("03", 1024))}}
@@ -221,15 +231,17 @@ LENGTH_CHECKS = {
     "java": r"\b\w*(?:sig|signature)\w*(?:\(\))?\.length(?:\(\))?\s*(?:==|!=|<=|>)\s*(64|70|71|72|96|128|132|256|384|512)\b",
     "go": r"\blen\(\s*(?:\w+\.)*\w*(?:sig|signature)\w*\s*\)\s*(?:==|!=|<=|>)\s*(ed25519\.SignatureSize|64|70|71|72|96|128|132|256|384|512)\b",
 }
+LENGTH_CHECKS["rust"] = r"\b(?:\w+\.)*\w*(?:sig|signature)\w*(?:\(\))?\.len\(\)\s*(?:==|!=|<=|>)\s*(64|70|71|72|96|128|132|256|384|512)\b"
 LENGTH_CHECKS["csharp"] = LENGTH_CHECKS["java"]      # .Length matches too, because capitals are ignored
 # The same checks with the number first: 64 != len(signature)
 REVERSED_CHECKS = {lang: r"(?<![\w.])(64|70|71|72|96|128|132|256|384|512)\s*(?:===?|!==?|>=|<)\s*" + what for lang, what in {
     "python": r"len\(\s*(?:\w+\.)*\w*(?:sig|signature)\w*\s*\)", "go": r"len\(\s*(?:\w+\.)*\w*(?:sig|signature)\w*\s*\)",
     "js": r"(?:\w+\.)*\w*(?:sig|signature)\w*\.(?:length|byteLength)\b", "java": r"(?:\w+\.)*\w*(?:sig|signature)\w*(?:\(\))?\.length\b"}.items()}
+REVERSED_CHECKS["rust"] = REVERSED_CHECKS["js"].replace(r"(?:length|byteLength)\b", r"len\(\)")
 REVERSED_CHECKS["csharp"] = REVERSED_CHECKS["java"]
 # r, s = sig[:32], sig[32:64]: takes an old signature apart into its two halves
 _SIG = r"\b(?:\w+\.)*(?:\w*signature|\w*_sig|sig)(?:_?bytes)?"
-HALVES = {"python": _SIG + r"\[\s*32\s*:", "go": _SIG + r"\[\s*32\s*:", "js": _SIG + r"\.(?:slice|subarray|substring)\(\s*32\b"}
-BUFFERS = {"js": r"\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*=\s*(?:new\s+Uint8Array|Buffer\.alloc(?:Unsafe)?)\(\s*(\d+)\s*\)", "go": r"\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*(?:\s|:?=)\s*\[(\d+)\]byte|\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*:?=\s*make\(\[\]byte,\s*(\d+)\)", "java": r"\bbyte\s*\[\]\s*(\w*(?:[sS]ig|[sS]ignature)\w*)\s*=\s*new\s+byte\s*\[\s*(\d+)\s*\]"}
+HALVES = {"rust": _SIG + r"(?:\[\s*32\s*\.\.|\.split_at\(\s*32\s*\))", "python": _SIG + r"\[\s*32\s*:", "go": _SIG + r"\[\s*32\s*:", "js": _SIG + r"\.(?:slice|subarray|substring)\(\s*32\b"}
+BUFFERS = {"rust": r"\b(\w*sig(?:nature)?)\s*(?::\s*&?(?:mut\s+)?\[u8;|=\s*\[0(?:u8)?;)\s*(\d+)\s*\]", "js": r"\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*=\s*(?:new\s+Uint8Array|Buffer\.alloc(?:Unsafe)?)\(\s*(\d+)\s*\)", "go": r"\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*(?:\s|:?=)\s*\[(\d+)\]byte|\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*:?=\s*make\(\[\]byte,\s*(\d+)\)", "java": r"\bbyte\s*\[\]\s*(\w*(?:[sS]ig|[sS]ignature)\w*)\s*=\s*new\s+byte\s*\[\s*(\d+)\s*\]"}
 HEADER_LIMITS = [r"\blarge_client_header_buffers\s+\d+\s+(\d+)([km]?)", r"max-http-(?:request-)?header-size\s*[:=]\s*['\"]?(\d+)\s*([km]?)", r"^\s*LimitRequestFieldSize\s+(\d+)()", r"maxHttpHeaderSize\s*=\s*\"(\d+)([km]?)\""]
 COOKIE = re.compile(r"(?:set_cookie|setCookie|res\.cookie|cookies\(?\)?\.set)\(.*\b(?:\w*jwt\w*|(?:access|id|auth|session)_?token)\b", re.I)
