@@ -774,3 +774,22 @@ def test_names_close_to_those_are_left_alone(tmp_path, name, code):
     ("a.py", "sig = data[32:]", 0), ("a.py", "sig = data[1:33]", 0), ("a.ts", "const sig = buf.slice(4)", 0), ("a.py", "design = data[-64:]", 0), ("a.py", "sig = data[start:96]", 0)])
 def test_a_signature_cut_from_the_middle_or_the_end(tmp_path, name, code, found):
     (tmp_path / name).write_text(code); assert [b.has for b in scan(tmp_path)["breaks"]] == [64] * found
+
+
+@pytest.mark.parametrize("name, code, algorithm, job", [
+    ("main.tf", '  key_type = "RSA-HSM"\n  key_size = 2048', "RSA", "keys"), ("main.tf", '  key_type = "ec"\n  key_bits = 256', "elliptic curve", "keys"), ("main.tf", '  signing_algorithm = "SHA256WITHRSA"', "RSA", "signature"),
+    ("t.yaml", "  Type: AWS::CertificateManager::Certificate\n  KeyAlgorithm: EC_prime256v1", "EC_prime256v1", "keys"), ("t.json", '{"KeyAlgorithm": "RSA_2048"}', "RSA_2048", "keys"), ("a.py", "acm.request_certificate(DomainName=d, KeyAlgorithm='RSA_2048')", "RSA_2048", "keys"),
+    ("traefik.yml", "acme:\n  keyType: RSA4096", "RSA", "keys"), ("traefik.toml", 'keyType = "EC256"', "elliptic curve", "keys"), ("ssl.conf", "SSLOpenSSLConfCmd ECDHParameters secp384r1", "secp384r1", "secrecy"),
+    ("a.sh", "openssl pkeyutl -encrypt -pubin -inkey k.pem -in secret", "RSA", "secrecy"), ("a.sh", "openssl rsautl -encrypt -inkey k.pem", "RSA", "secrecy"), ("a.sh", "openssl smime -encrypt -aes256 -in a cert.pem", "S/MIME", "secrecy"),
+    ("a.sh", "vault write -f transit/keys/app type=rsa-4096", "RSA", "keys"), ("a.sh", "vault write -f transit/keys/app type=ecdsa-p256", "ECDSA", "keys"), ("a.sh", "jarsigner -sigalg SHA256withRSA app.jar me", "RSA", "signature"),
+    ("a.sh", "curl --curves X25519 https://example.com", "X25519", "secrecy"), ("a.sh", "aws acm request-certificate --key-algorithm RSA_2048", "RSA_2048", "keys"), ("a.sh", "az keyvault key create --name k --kty RSA --size 2048", "RSA", "keys"), ("a.sh", "step certificate create a a.crt a.key --kty EC --curve P-256", "elliptic curve", "keys"),
+    ("a.py", "from azure.keyvault.keys import KeyClient\nc.create_rsa_key('k', size=2048)", "RSA", "keys"), ("a.ts", "import { KeyClient } from '@azure/keyvault-keys'\nawait c.createEcKey('k')", "elliptic curve", "keys"),
+    ("a.py", "from azure.keyvault.keys.crypto import EncryptionAlgorithm\nc.encrypt(EncryptionAlgorithm.rsa_oaep, m)", "RSA", "secrecy"), ("a.py", "from azure.keyvault.keys.crypto import SignatureAlgorithm\nc.sign(SignatureAlgorithm.es256, d)", "ECDSA", "signature"),
+    ("a.py", "from google.auth import crypt\ns = crypt.RSASigner.from_string(k)", "RSA", "signature"), ("a.py", "from M2Crypto import RSA\nk = RSA.load_key('k.pem')", "RSA", "keys"), ("a.py", "import secp256k1\nk = secp256k1.PrivateKey()", "secp256k1", "signature")])
+def test_cloud_key_services_and_more_commands(tmp_path, name, code, algorithm, job): assert found(put(tmp_path, name, code)) == [(algorithm, job)]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("main.tf", '  key_type = "HASH"'), ("main.tf", '  key_type = "oct-HSM"'), ("t.yaml", "keyType: string"), ("t.yaml", "KeyAlgorithm: ML_DSA_65"), ("a.sh", "openssl cms -encrypt -secretkey $K -secretkeyid 01 -in a"), ("a.sh", "openssl enc -aes-256-cbc -in a"),
+    ("a.sh", "vault write -f transit/keys/app type=aes256-gcm96"), ("a.sh", "vault write -f transit/keys/app type=ml-dsa"), ("a.sh", "curl --curves X25519MLKEM768 https://example.com"), ("a.py", "c.create_rsa_key('k')"), ("a.py", "crypt.RSASigner = None"), ("a.sh", "tar --curves x")])
+def test_settings_close_to_those_are_left_alone(tmp_path, name, code): assert [u for u in found(put(tmp_path, name, code)) if u[1] != "done"] == []

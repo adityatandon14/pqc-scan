@@ -217,6 +217,18 @@ RULES = [
     r("config", r"^\s*(?:ssl_ecdh_curve|ssl_groups)\s*=\s*['\"]?([\w:-]+)", "$1", SECRECY), r("config", r"^\s*ecdh_?curves?:\s*['\"]?(?!auto\b)([\w:,-]+)", "$1", SECRECY, re.I), r("config", r"^\s*default_bits\s*=\s*\d{4}", "RSA", KEYS),
     r("shell config", r"--default-algorithm[\s=]+['\"]?rsa-sign-", "RSA", SIGNATURE, needs="--default-algorithm"), r("shell config", r"--default-algorithm[\s=]+['\"]?ec-sign-ed25519\b", "Ed25519", SIGNATURE, needs="--default-algorithm"),
     r("shell config", r"--default-algorithm[\s=]+['\"]?ec-sign-(?!ed25519)", "ECDSA", SIGNATURE, needs="--default-algorithm"), r("shell config", r"--default-algorithm[\s=]+['\"]?rsa-decrypt-", "RSA", SECRECY, needs="--default-algorithm"),
+    # Cloud certificates and key vaults (AWS, Azure, HashiCorp Vault, Traefik), in settings, code and commands
+    r("config", r"^\s*key_type\s*=\s*\"(RSA|EC|rsa|ec|ed25519)(?:-HSM)?\"", "$1", KEYS), r("config", r"^\s*keyType\s*[:=]\s*['\"]?(RSA|EC)\d{3,4}\b", "$1", KEYS),
+    r("python js go config json", r"\b(?:KeyAlgorithm|keyAlgorithm)['\"]?\s*[:=]\s*['\"]?((?:RSA|EC)_\w+)", "$1", KEYS, needs="eyAlgorithm"), r("shell config", r"--key-algorithm[\s=]+['\"]?((?:RSA|EC)_\w+)", "$1", KEYS, needs="--key-algorithm"),
+    r("python js go config json", r"\b(?:signing_algorithm|SigningAlgorithm)['\"]?\s*[:=]\s*['\"]?SHA\d+WITH(RSA|ECDSA)\b", "$1", SIGNATURE, needs="WITH"), r("shell config", r"\s-sigalg\s+['\"]?SHA-?\d+with(RSA|ECDSA|DSA)\b", "$1", SIGNATURE, re.I, needs="-sigalg"),
+    r("config", r"^\s*SSLOpenSSLConfCmd\s+\"?ECDHParameters\"?\s+\"?(?!Automatic)([\w-]+)", "$1", SECRECY, re.I),
+    r("shell config", r"\bopenssl\s+(?:rsautl|pkeyutl)\b.*\s-(?:en|de)crypt\b", "RSA", SECRECY, needs="openssl"), r("shell config", r"\bopenssl\s+(?:smime|cms)\b(?!.*-secretkey\b).*\s-encrypt\b", "S/MIME", SECRECY, needs="openssl"),
+    r("shell config", r"\bvault\s+write\b.*\btransit\S*/keys/.*\btype=['\"]?(rsa|ecdsa|ed25519)\b", "$1", KEYS, needs="transit"), r("shell config", r"\bcurl\b.*\s--curves[\s=]+['\"]?([\w:-]+)", "$1", SECRECY, needs="--curves"),
+    r("shell config", r"\b(?:az\s+keyvault|step\s+(?:ca|certificate|crypto))\b.*\s--kty[\s=]+['\"]?(RSA|EC)\b", "$1", KEYS, needs="--kty"),
+    r("python", r"\.create_rsa_key\(", "RSA", KEYS, needs="azure.keyvault"), r("python", r"\.create_ec_key\(", "elliptic curve", KEYS, needs="azure.keyvault"), r("js", r"\.createRsaKey\(", "RSA", KEYS, needs="@azure/keyvault"), r("js", r"\.createEcKey\(", "elliptic curve", KEYS, needs="@azure/keyvault"),
+    r("python", r"\bEncryptionAlgorithm\.rsa", "RSA", SECRECY, needs="azure.keyvault"), r("python", r"\bSignatureAlgorithm\.(?:rs|ps)\d{3}\b", "RSA", SIGNATURE, needs="azure.keyvault"), r("python", r"\bSignatureAlgorithm\.es\d{3}", "ECDSA", SIGNATURE, needs="azure.keyvault"),
+    r("python", r"\bcrypt\.RSA(?:Signer|Verifier)\.from_\w+\(", "RSA", SIGNATURE, needs="google.auth"), r("python", r"(?<![\w.])(?:M2Crypto\.)?RSA\.(?:load_(?:pub_)?key\w*|gen_key)\(", "RSA", KEYS, needs="M2Crypto"),
+    r("python", r"\bsecp256k1\.P(?:rivate|ublic)Key\(", "secp256k1", SIGNATURE, needs="import secp256k1"),
     # Already quantum-safe
     r("python java js go csharp rust config shell", r"\b(ML-KEM-?\d*|MLKEM\d+|X25519MLKEM768|mlkem768x25519\S*|sntrup761x25519\S*)\b", "$1", DONE, re.I),
     r("python java js go csharp rust config shell", r"\b(ML-DSA-?\d*|MLDSA\d+|SLH-DSA[-\w]*)\b", "$1", DONE, re.I),
