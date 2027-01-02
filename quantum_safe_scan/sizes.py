@@ -1,5 +1,6 @@
 """How big keys, signatures and ciphertexts are, in bytes. New sizes are from FIPS 203, 204 and 205."""
 TODAY = {"RSA-2048 signature": 256, "ECDSA P-256 signature": 64, "Ed25519 signature": 64, "ECDSA P-256 public key": 65, "X25519 public key": 32}
+SMALLEST = {"signature": 40, "public key": 32, "token": 40}      # a DSA-1024 signature, an Ed25519 key
 ML_KEM_768 = {"public key": 1184, "ciphertext": 1088}
 ML_DSA_65 = {"public key": 1952, "signature": 3309}
 ML_DSA_44 = {"public key": 1312, "signature": 2420}

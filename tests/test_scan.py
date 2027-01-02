@@ -811,3 +811,476 @@ def test_patterns_and_buffers_that_still_fit(tmp_path, name, code): assert put(t
     ("nginx.conf", "proxy_buffer_size 4k;", "response header buffer is smaller than one signed token"), ("nginx.conf", "  fastcgi_buffer_size 4096;", "response header buffer is smaller than one signed token"),
     ("uwsgi.ini", "[uwsgi]\nbuffer-size = 4096", "request header limit is smaller than one signed token")])
 def test_header_buffers_in_nginx_and_uwsgi(tmp_path, name, code, what): assert [(b.what, b.has) for b in put(tmp_path, name, code)["breaks"]] == [(what, 4096)]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.sql", "CREATE TABLE a (signature_status varchar(20), signature_date varchar(20), signature_image_url varchar(255), signature_type char(10));"), ("a.sql", "CREATE TABLE a (signature_algorithm varchar(50), signature_version varchar(8), signature_method varchar(20));"),
+    ("a.sql", "CREATE TABLE a (public_key_id varchar(64), public_key_fingerprint varchar(64), public_key_type varchar(10));"), ("a.py", "signature_id = Column(String(36))"), ("a.py", "public_key_id = models.CharField(max_length=36)"),
+    ("a.py", "signature_name: str = Field(max_length=100)"), ("a.json", '{"signature_type": {"type": "string", "maxLength": 20}}')])
+def test_a_column_that_describes_a_signature_is_not_one(tmp_path, name, code): assert put(tmp_path, name, code)["breaks"] == []
+
+
+@pytest.mark.parametrize("name, code", [("a.sql", "CREATE TABLE a (signature_value varchar(128));"), ("a.sql", "CREATE TABLE a (signature_base64 varchar(128));"), ("a.sql", "CREATE TABLE a (public_key_pem varchar(512));"), ("a.sql", "CREATE TABLE a (signature_2 varchar(128));")])
+def test_a_column_with_a_longer_name_still_counts(tmp_path, name, code): assert len(put(tmp_path, name, code)["breaks"]) == 1
+
+
+@pytest.mark.parametrize("name, code, algorithm, job", [
+    ("a.py", "from cryptography.hazmat.primitives.asymmetric import rsa as _rsa\nk = _rsa.generate_private_key(65537, 2048)", "RSA", "keys"),
+    ("a.py", "from cryptography.hazmat.primitives.asymmetric import (\n    ec,\n    padding as pad,\n)\nc = k.encrypt(m, pad.OAEP(mgf=a))", "RSA", "secrecy"),
+    ("a.py", "from Crypto.PublicKey import RSA as R\nk = R.generate(2048)", "RSA", "keys"),
+    ("a.py", "from cryptography.hazmat.primitives.asymmetric.rsa import generate_private_key as generate_rsa_private_key\nk = generate_rsa_private_key(65537, 2048)", "RSA", "keys"),      # the new name says more
+    ("a.ts", "import { secp256k1 as secp } from '@noble/curves/secp256k1';\nsecp.sign(m, k)", "secp256k1", "signature"),
+    ("a.ts", "import { x25519 as x } from '@noble/curves/ed25519.js';\nx.getSharedSecret(a, b)", "x25519", "secrecy"),
+    ("a.ts", "import forge from 'node-forge';\nconst k = forge.pki.privateKeyFromPem(pem)", "RSA", "keys"),
+    ("a.kt", "val g = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, \"AndroidKeyStore\")", "elliptic curve", "keys"),
+    ("main.tf", 'resource "aws_key_pair" "k" {\n  public_key = "ssh-rsa AAAAB3NzaC/yc+EAAAAD/AQAB+AAABAQC7 me@laptop"\n}', "ssh-rsa public key", "signature"),
+    ("cloud-init.yaml", "ssh_authorized_keys:\n  - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB me@laptop", "ssh-ed25519 public key", "signature"),
+    ("a.sh", "openssl dgst -sha256 -sign key.pem -out app.sig app.tar", "RSA or ECDSA", "signature"),
+])
+def test_renamed_imports_and_more_places_for_keys(tmp_path, name, code, algorithm, job): assert found(put(tmp_path, name, code)) == [(algorithm, job)]
+
+
+@pytest.mark.parametrize("name, code", [("a.py", "import numpy as rsa_np\nfrom util import rsa as r\nr.generate_private_key()"), ("a.sh", "openssl dgst -sha256 -hmac key -sign-me f"), ("a.sh", "openssl dgst -sha256 app.tar"), ("a.ts", "import { secp256k1 as secp } from './mine';\nsecp.sign(m, k)")])
+def test_names_close_to_signing_commands_are_left_alone(tmp_path, name, code): assert found(put(tmp_path, name, code)) == []
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.py", "SIGNATURE_SIZE = 64"), ("a.js", "const SIG_LEN = 64;"), ("a.ts", "export const signatureLength: number = 64;"), ("a.go", "const signatureSize = 64"), ("A.java", "private static final int SIGNATURE_LENGTH = 64;"), ("a.cs", "const int SignatureLength = 64;"), ("a.rs", "const SIGNATURE_LEN: usize = 64;")])
+def test_a_signature_length_kept_in_a_constant(tmp_path, name, code): assert [(b.what, b.has, b.needs) for b in put(tmp_path, name, code)["breaks"]] == [("code expects the old signature length", 64, 3309)]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.py", "import hmac\nSIGNATURE_LENGTH = 64"), ("a.js", "const WEBHOOK_SIGNATURE_LENGTH = 64"), ("a.go", "const designSize = 64"), ("a.py", "MLDSA65_SIGNATURE_SIZE = 3309"), ("a.py", "SIGNATURE_SIZE = 64 * 1024"), ("a.js", "const signalSize = 64"), ("a.js", "const maxSignatureSize = 64000")])
+def test_other_constants_are_left_alone(tmp_path, name, code): assert put(tmp_path, name, code)["breaks"] == []
+
+
+@pytest.mark.parametrize("option", ["--json", "--cbom"])
+def test_a_report_it_cannot_write_is_a_clear_error(tmp_path, capsys, option):
+    assert main([str(SHOP), option, str(tmp_path / "missing" / "out.json")]) == 2 and "can't write" in capsys.readouterr().err
+
+
+def test_a_named_pipe_does_not_hang_the_scan(tmp_path):
+    os = pytest.importorskip("os")
+    if not hasattr(os, "mkfifo"): pytest.skip("no named pipes here")
+    os.mkfifo(tmp_path / "pipe.py"); (tmp_path / "a.py").write_text("x = 1")
+    import subprocess, sys
+    assert "1 file read" in subprocess.run([sys.executable, "-m", "quantum_safe_scan", str(tmp_path)], cwd=SHOP.parent.parent, capture_output=True, text=True, timeout=20).stdout
+
+
+@pytest.mark.parametrize("name, code, algorithm, job", [
+    ("csr.json", '{"CN": "x", "key": {"algo": "ecdsa", "size": 256}}', "ECDSA", "keys"), ("ca.json", '{"key": {"algo": "rsa", "size": 2048}}', "RSA", "keys"),      # cfssl
+    ("a.yml", "- name: key\n  community.crypto.openssl_privatekey:\n    path: a.pem\n    type: RSA\n    size: 4096\n", "RSA", "keys"), ("a.yml", "- openssh_keypair:\n    path: k\n    type: ed25519\n", "Ed25519", "keys"),      # Ansible
+    ("a.py", "from coincurve import PrivateKey\nPrivateKey().sign(m)", "secp256k1", "signature"), ("a.py", "from coincurve import PublicKey\nPublicKey.from_secret(s)", "secp256k1", "signature"),
+])
+def test_key_settings_for_cfssl_and_ansible_and_coincurve(tmp_path, name, code, algorithm, job): assert found(put(tmp_path, name, code)) == [(algorithm, job)]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.json", '{"compression": {"algo": "zstd"}, "note": "rsa"}'), ("a.yml", "- name: disk\n  mount:\n    type: RSA\n"), ("a.py", "from mylib import PrivateKey\nPrivateKey().sign(m)"), ("a.yml", "- openssl_privatekey_info:\n    path: a.pem\n- mount:\n    type: ext4\n")])
+def test_settings_that_only_look_like_those(tmp_path, name, code): assert found(put(tmp_path, name, code)) == []
+
+
+@pytest.mark.parametrize("name, code", [      # Ethereum signatures have one byte more, which says how to get the key back
+    ("a.go", "if len(sig) != 65 {"), ("a.py", "if len(signature) != 65: raise"), ("a.ts", "if (signature.length !== 65) throw e"), ("a.rs", "if signature.len() != 65 {"), ("A.java", "if (signature.length != 65) {")])
+def test_an_ethereum_signature_length_is_a_size_to_change(tmp_path, name, code): assert [(b.what, b.has) for b in put(tmp_path, name, code)["breaks"]] == [("code expects the old signature length", 65)]
+
+
+@pytest.mark.parametrize("name, code, algorithm, job, line", [
+    ("a.sh", "openssl genpkey \\\n  -algorithm RSA \\\n  -out k.pem", "RSA", "keys", 1), ("a.sh", "ssh-keygen \\\n  -b 4096 \\\n  -t rsa", "RSA", "keys", 1), ("Dockerfile", "RUN openssl genpkey \\\n    -algorithm EC \\\n    -out k.pem", "elliptic curve", "keys", 1),
+    ("a.sh", "openssl req -x509 \\\n  -newkey rsa:2048 \\\n  -nodes", "RSA", "keys", 2), ("ci.yaml", "steps:\n  - run: |\n      openssl genpkey \\\n        -algorithm ed25519", "Ed25519", "keys", 3),
+    ("a.sh", "openssl rsa -in k.pem -pubout", "RSA", "keys", 1), ("a.go", "k, err := x509.ParsePKCS1PrivateKey(b)", "RSA", "keys", 1), ("a.go", "k, err := x509.ParseECPrivateKey(b)", "elliptic curve", "keys", 1)])
+def test_commands_over_several_lines_and_parsed_keys(tmp_path, name, code, algorithm, job, line): assert [(u.algorithm, u.job, u.line) for u in put(tmp_path, name, code)["uses"]] == [(algorithm, job, line)]
+
+
+def test_two_commands_one_after_the_other_are_both_listed(tmp_path):
+    assert [u.line for u in put(tmp_path, "a.sh", "openssl genpkey \\\n  -algorithm RSA\nopenssl genpkey \\\n  -algorithm RSA")["uses"]] == [1, 3]
+    assert found(put(tmp_path, "a.sh", "openssl dgst -sha256 \\\n  -hmac key \\\n  -sign x f")) == []      # the whole command decides
+
+
+@pytest.mark.parametrize("name, code, what, has", [
+    ("a.kt", "if (signature.size != 64) throw X()", "code expects the old signature length", 64), ("a.kt", "val signature: ByteArray = ByteArray(64)", "signature buffer too small", 64), ("a.cs", "byte[] signature = new byte[64];", "signature buffer too small", 64),
+    ("a.cs", 'Response.Cookies.Append("jwt", token);', "signed token in a cookie (browsers stop at 4,096 bytes)", 4096), ("A.java", 'Cookie c = new Cookie("jwt", token);', "signed token in a cookie (browsers stop at 4,096 bytes)", 4096),
+    ("a.sql", "CREATE TABLE a (signature RAW(64));", "signature column too small", 64), ("a.json", '{"signature": {"type": "string", "description": "the {hex} value", "maxLength": 128}}', "signature over the limit an input check allows", 128),
+    ("a.py", "import hmac\nfrom ecdsa import NIST256p\nSIGNATURE_LENGTH = 64", "code expects the old signature length", 64)])
+def test_more_places_too_small_for_a_new_signature(tmp_path, name, code, what, has): assert [(b.what, b.has) for b in put(tmp_path, name, code)["breaks"]] == [(what, has)]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.kt", "if (signatures.size() > 64) throw X()"), ("a.cs", 'Response.Cookies.Append("theme", "dark");')])
+def test_counts_and_other_cookies_are_left_alone(tmp_path, name, code): assert put(tmp_path, name, code)["breaks"] == []
+
+
+@pytest.mark.parametrize("name, code, algorithm, job", [
+    ("A.java", 'static final String ALG = "RSA/ECB/OAEPWithSHA-256AndMGF1Padding";\nCipher c = Cipher.getInstance(ALG);', "RSA", "secrecy"),
+    ("a.cs", "using var key = cert.GetRSAPrivateKey();", "RSA", "keys"), ("a.cs", "var key = cert.GetECDsaPublicKey();", "ECDSA", "signature"),
+    ("a.go", "priv := ed25519.NewKeyFromSeed(seed)", "Ed25519", "signature"), ("a.go", "err := ed25519.VerifyWithOptions(pub, m, sig, o)", "Ed25519", "signature"),
+    ("a.rs", "use k256::schnorr::SigningKey;\nlet k = SigningKey::random(&mut rng);", "secp256k1", "signature"),
+    ("a.js", "import * as secp from '@noble/secp256k1';\nconst s = await secp.signAsync(m, k);", "secp256k1", "signature"),
+    ("a.js", "import * as secp from '@noble/secp256k1';\nconst s = secp.getSharedSecret(a, b);", "secp256k1", "secrecy"),
+    ("a.py", "import paramiko\nkey = paramiko.RSAKey(filename='x')", "RSA", "keys"), ("a.py", "from paramiko import Ed25519Key\nkey = Ed25519Key(filename='x')", "Ed25519", "keys"),
+    ("a.sh", "ssh-keygen -b 4096 -f key -N ''", "SSH key", "keys"), ("a.sh", "ssh-keygen -A", "SSH key", "keys"),      # the type is whatever that version of ssh-keygen makes
+])
+def test_keys_named_in_a_constant_or_read_from_a_file(tmp_path, name, code, algorithm, job): assert found(put(tmp_path, name, code)) == [(algorithm, job)]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.sh", "ssh-keygen -R example.com"), ("a.sh", "ssh-keygen -y -f key > key.pub"), ("a.sh", "ssh-keygen -lf key.pub"), ("a.sh", "ssh-keygen -F host -f known_hosts"), ("a.sh", "ssh-keygen -p -f key -N ''"),
+    ("a.py", "import paramiko\nclass RSAKey(PKey): pass"), ("a.js", "const secp = mine;\nsecp.sign(m)"), ("A.java", 'String s = "AES/ECB/PKCS5Padding";'),
+])
+def test_other_key_commands_and_names_are_left_alone(tmp_path, name, code): assert found(put(tmp_path, name, code)) == []
+
+
+@pytest.mark.parametrize("name, code, what, has, line", [
+    ("a.py", "response.set_cookie(\n    key='access_token',\n    value=token,\n)", "signed token in a cookie (browsers stop at 4,096 bytes)", 4096, 1), ("a.ts", "res.cookie(\n  'jwt',\n  token,\n);", "signed token in a cookie (browsers stop at 4,096 bytes)", 4096, 1),
+    ("a.py", "migrations.AddField(\n    model_name='doc',\n    name='signature',\n    field=models.CharField(max_length=128),\n)", "signature column too small", 128, 1),
+    ("a.py", "fields=[\n    ('id', models.AutoField()),\n    ('signature', models.CharField(max_length=128)),\n]", "signature column too small", 128, 3),
+    ("a.js", "const r = signature.slice(0, 64), s = signature.slice(64, 128)", "code splits an old signature into two halves", 64, 1), ("a.ts", "const s = '0x' + signature.slice(66, 130)", "code splits an old signature into two halves", 64, 1),
+    ("a.py", "s = int(signature[64:128], 16)", "code splits an old signature into two halves", 64, 1), ("A.java", "byte[] s = Arrays.copyOfRange(signature, 32, 64);", "code splits an old signature into two halves", 64, 1),
+])
+def test_cookies_migrations_and_split_signatures(tmp_path, name, code, what, has, line): assert [(b.what, b.has, b.line) for b in put(tmp_path, name, code)["breaks"]] == [(what, has, line)]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.py", "response.set_cookie(\n    key='theme',\n    value=dark,\n)\ntoken = access_token"), ("a.py", "fields=[('signature', models.TextField()), ('name', models.CharField(max_length=128))]"),
+    ("a.py", "migrations.AddField(model_name='signature', name='title', field=models.CharField(max_length=128))"), ("a.js", "log(signature.slice(0, 64))"), ("a.js", "const s = text.slice(64, 128)"),
+])
+def test_other_cookies_fields_and_slices_are_left_alone(tmp_path, name, code): assert put(tmp_path, name, code)["breaks"] == []
+
+
+@pytest.mark.parametrize("name, code, algorithm, job", [
+    ("a.go", 'import (\n\tgorsa "crypto/rsa"\n)\nk, err := gorsa.GenerateKey(rand.Reader, 2048)', "RSA", "keys"), ("a.go", 'import stded25519 "crypto/ed25519"\ns := stded25519.Sign(k, m)', "Ed25519", "signature"),
+    ("a.go", 'import jwtlib "github.com/golang-jwt/jwt/v5"\nt := jwtlib.NewWithClaims(jwtlib.SigningMethodES256, c)', "ES256 token", "signature"), ("a.go", 'import x "golang.org/x/crypto/curve25519"\nx.X25519(a, b)', "ECDH", "secrecy"),
+    ("a.go", 'import "golang.org/x/crypto/nacl/sign"\npub, priv, err := sign.GenerateKey(rand.Reader)', "Ed25519", "signature"),
+    ("a.go", 'import "github.com/ethereum/go-ethereum/crypto"\nk, err := crypto.GenerateKey()', "secp256k1", "signature"), ("a.go", 'import "github.com/ethereum/go-ethereum/crypto"\npub, err := crypto.SigToPub(h, sig)', "secp256k1", "signature"),
+    ("a.py", "import rsa  # pure Python\nrsa.encrypt(m, pub)", "RSA", "secrecy"), ("a.py", "import os, rsa\nrsa.encrypt(m, pub)", "RSA", "secrecy"), ("a.py", "import rsa as r\nr.sign(m, k, 'SHA-256')", "RSA", "signature"),
+    ("a.py", "from rsa import newkeys\npub, priv = newkeys(2048)", "RSA", "keys"), ("a.py", "from rsa import PublicKey, encrypt\nc = encrypt(m, pub)", "RSA", "secrecy"),
+    ("A.java", "import org.bouncycastle.crypto.engines.RSAEngine;\nvar e = new RSAEngine();", "RSA", "keys"), ("A.java", "import org.bouncycastle.crypto.generators.*;\nvar g = new ECKeyPairGenerator();", "elliptic curve", "keys"),
+    ("A.java", "import org.bouncycastle.crypto.agreement.*;\nvar a = new X25519Agreement();", "ECDH", "secrecy"), ("A.java", "import org.bouncycastle.crypto.agreement.*;\nvar a = new ECDHBasicAgreement();", "ECDH", "secrecy"),
+    ("A.java", "import org.bouncycastle.crypto.encodings.*;\nvar e = new OAEPEncoding(engine);", "RSA", "secrecy"), ("A.java", "import org.bouncycastle.openpgp.*;\nvar g = new Ed25519KeyPairGenerator();", "Ed25519", "signature"),
+    ("a.rs", "use secp256k1::Secp256k1;\nlet s = Secp256k1::new();", "secp256k1", "signature"), ("a.ts", "import { Keypair } from '@solana/web3.js';\nconst k = Keypair.generate();", "Ed25519", "signature"),
+    ("a.ts", "import { secp256k1 } from '@noble/curves/secp256k1.js';\nconst k = secp256k1.keygen();", "secp256k1", "keys"),
+    ("a.py", "from cryptography.hazmat.primitives.asymmetric import mlkem\nk = mlkem.MLKEM768PrivateKey.generate()", "MLKEM768", "done"), ("a.py", "k = mldsa.MLDSA65PublicKey.from_public_bytes(b)", "MLDSA65", "done"),
+])
+def test_renamed_imports_and_lower_level_libraries(tmp_path, name, code, algorithm, job): assert found(put(tmp_path, name, code)) == [(algorithm, job)]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.go", 'import crand "crypto/rand"\ncrand.Read(b)'), ("a.go", 'import "example.com/crypto"\nk := crypto.GenerateKey()'), ("a.go", 'import rsa "example.com/reports/rsa"\nrsa.Print()'), ("a.go", 'import "example.com/sign"\nsign.GenerateKey()'),
+    ("a.py", "from tools import encrypt\nencrypt(m, k)"), ("a.py", "import rsa_reports\nrsa.encrypt(m)"), ("A.java", "var e = new RSAEngine();"), ("a.ts", "import { Keypair } from './mine';\nKeypair.generate();"),
+    ("a.py", "from rsa import PublicKey\ndef encrypt(m): pass\nx.encrypt(m)"),
+])
+def test_the_same_names_from_elsewhere_are_left_alone(tmp_path, name, code): assert found(put(tmp_path, name, code)) == []
+
+
+@pytest.mark.parametrize("name, code, has", [
+    ("a.py", "signature = f.read(64)", 64), ("a.py", "self.sig = await reader.readexactly(64)", 64), ("a.rs", "pub type Signature = [u8; 64];", 64),
+    ("a.sql", "CREATE TABLE t (sig BYTEA CHECK (octet_length(sig) BETWEEN 64 AND 72));", 72), ("a.py", "class M(BaseModel):\n    signature: conbytes(min_length=64, max_length=64)", 64),
+])
+def test_more_places_that_expect_the_old_size(tmp_path, name, code, has): assert [b.has for b in put(tmp_path, name, code)["breaks"]] == [has]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.py", "design = f.read(64)"), ("a.py", "signature = f.read()"), ("a.py", "signature = f.read(6400)"), ("a.py", "sig = hmac_file.read(64)"), ("a.rs", "type Signal = [u8; 64];"), ("a.sql", "CHECK (octet_length(sig) BETWEEN 64 AND 5000)"),
+])
+def test_reads_and_ranges_that_fit_are_left_alone(tmp_path, name, code): assert put(tmp_path, name, code)["breaks"] == []
+
+
+@pytest.mark.parametrize("name, code, algorithm, job", [
+    ("a.ts", "import { privateKeyToAccount } from 'viem/accounts';\nconst a = privateKeyToAccount(k);", "secp256k1", "signature"), ("a.ts", "import { generatePrivateKey } from \"viem/accounts\";\nconst k = generatePrivateKey();", "secp256k1", "signature"),
+    ("a.py", "from eth_keys import keys\npk = keys.PrivateKey(b)", "secp256k1", "signature"), ("a.py", "import gnupg\nd = g.gen_key_input(key_type='RSA', key_length=2048)", "RSA", "keys"), ("a.py", "import pgpy\nk = pgpy.PGPKey.new(alg, 4096)", "OpenPGP", "keys"),
+    ("a.go", 'import "github.com/golang-jwt/jwt/v5"\nk, err := jwt.ParseRSAPrivateKeyFromPEM(b)', "RSA", "keys"), ("a.go", 'import "github.com/golang-jwt/jwt/v5"\nk, err := jwt.ParseECPublicKeyFromPEM(b)', "elliptic curve", "keys"),
+    ("a.go", 'import "golang.org/x/crypto/ssh"\ns, err := ssh.ParsePrivateKey(b)', "SSH key", "keys"),
+    ("a.rs", "use rcgen::generate_simple_self_signed;\nlet c = generate_simple_self_signed(names);", "elliptic curve", "keys"), ("a.rs", "use crypto_box::SecretKey;\nlet k = SecretKey::generate(&mut OsRng);", "X25519", "secrecy"),
+    ("a.rs", 'let b = Builder::new("Noise_XX_25519_ChaChaPoly_BLAKE2s".parse()?);', "X25519", "secrecy"), ("a.py", "n = NoiseConnection.from_name(b'Noise_NN_448_AESGCM_SHA512')", "X448", "secrecy"),
+    ("A.java", "import org.jose4j.jwk.*;\nvar k = RsaJwkGenerator.generateJwk(2048);", "RSA", "keys"), ("A.java", "import org.jose4j.jws.*;\njws.setAlgorithmHeaderValue(AlgorithmIdentifiers.RSA_USING_SHA256);", "RSA", "signature"),
+    ("A.java", "import org.jose4j.jws.*;\njws.setAlgorithmHeaderValue(AlgorithmIdentifiers.ECDSA_USING_P256_CURVE_AND_SHA256);", "ECDSA", "signature"),
+    ("A.java", "import com.nimbusds.jose.jwk.RSAKey;\nvar k = new RSAKey.Builder(pub).privateKey(priv).build();", "RSA", "keys"),
+])
+def test_wallets_noise_and_more_token_libraries(tmp_path, name, code, algorithm, job): assert found(put(tmp_path, name, code)) == [(algorithm, job)]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.ts", "import { privateKeyToAccount } from './mine';\nprivateKeyToAccount(k);"), ("a.ts", "import { privateKeyToAccount } from 'viem/accounts';"), ("a.py", "import gnupg\nd = g.gen_key_input(name_real='RSA fan')"),
+    ("a.py", "keys.PrivateKey(b)"), ("a.go", 'import "example.com/ssh"\ns := ssh.ParsePrivateKey(b)'), ("a.rs", "let k = SecretKey::generate(&mut OsRng);"), ("a.rs", "let c = generate_simple_self_signed(names);"), ("a.rs", "// rcgen\nuse rcgen::x;\npub fn generate_simple_self_signed(names: T) {}"),
+    ("a.py", "x = 'Noise_level_25519_high'"), ("A.java", "var k = new RSAKey.Builder(pub).build();"), ("A.java", "var k = AlgorithmIdentifiers.HMAC_SHA256; // org.jose4j"),
+])
+def test_the_same_words_without_the_library_are_left_alone(tmp_path, name, code): assert found(put(tmp_path, name, code)) == []
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.ts", "if (methodSignature.length > 64) {}"), ("a.py", "if len(function_signature) > 128: cut()"), ("A.java", "if (methodSignature.length() > 256) {}"), ("a.go", "if len(eventSignature) == 64 {}"),
+])
+def test_the_signature_of_a_function_is_not_a_digital_signature(tmp_path, name, code): assert put(tmp_path, name, code)["breaks"] == []
+
+
+@pytest.mark.parametrize("name, code, algorithm, job", [
+    ("a.rs", "let sk = p256::SecretKey::from_slice(b)?;", "elliptic curve", "keys"), ("a.rs", "let pk = k256::PublicKey::from_sec1_bytes(b)?;", "elliptic curve", "keys"), ("a.rs", "let sk = p384::SecretKey::generate_from_rng(rng);", "elliptic curve", "keys"),
+    ("a.rs", "use p521::{EncodedPoint, SecretKey};\nlet sk = SecretKey::from_bytes(b)?;", "elliptic curve", "keys"), ("a.rs", "use p256::{\n    ecdh::EphemeralSecret,\n    PublicKey,\n};\nlet pk = PublicKey::from_sec1_bytes(b)?;", "elliptic curve", "keys"),
+    ("a.rs", "let sk = elliptic_curve::SecretKey::<p256::NistP256>::from_bytes(b)?;", "elliptic curve", "keys"), ("a.rs", "use p256::ecdh::EphemeralSecret;\nlet s = EphemeralSecret::generate_from_rng(&mut rng);", "ECDH", "secrecy"),
+    ("a.rs", "use elliptic_curve::ecdh::EphemeralSecret;\nlet s = EphemeralSecret::<C>::generate_from_rng(&mut rng);", "ECDH", "secrecy"),
+    ("a.rs", "let sk = bp256::r1::SecretKey::from_slice(b)?;", "elliptic curve", "keys"), ("a.rs", "use x25519_dalek::StaticSecret;\nlet s = StaticSecret::new();", "X25519", "secrecy"),
+    ("a.rs", "let vk = p256::ecdsa::VerifyingKey::from_sec1_bytes(b)?;", "ECDSA", "signature"), ("a.rs", "let sk = ecdsa::SigningKey::<NistP256>::generate();", "ECDSA", "signature"), ("a.rs", "use k256::ecdsa::VerifyingKey;\nlet vk = VerifyingKey::from_sec1_bytes(b)?;", "ECDSA", "signature"),
+    ("a.rs", "use ed25519_dalek::{Verifier, VerifyingKey};\nlet vk = VerifyingKey::from_bytes(b)?;", "Ed25519", "signature"), ("a.rs", "let sig = ed25519_dalek::SigningKey::try_from(self)?.sign(m);", "Ed25519", "signature"),
+    ("a.rs", "let s = rsa::pkcs1v15::SigningKey::<Sha256>::new(key);", "RSA", "signature"), ("a.rs", "use rsa::pss;\nlet v = pss::VerifyingKey::<Sha256>::new(key);", "RSA", "signature"), ("a.rs", "use rsa::RsaPublicKey;\nlet k = RsaPublicKey::try_from(spki)?;", "RSA", "keys"),
+    ("a.rs", "use openssl::sign::Signer;\nlet s = Signer::new(MessageDigest::sha256(), &key)?;", "RSA, ECDSA or Ed25519", "signature"), ("a.rs", "let v = openssl::sign::Verifier::new_without_digest(&key)?;", "RSA, ECDSA or Ed25519", "signature"),
+    ("a.ts", "import { secp256k1 } from '@noble/curves/secp256k1';\nconst p = secp256k1.getPublicKey(k);", "secp256k1", "keys"),
+])
+def test_rust_keys_written_with_their_full_path(tmp_path, name, code, algorithm, job): assert found(put(tmp_path, name, code)) == [(algorithm, job)]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.rs", "let pk = PublicKey::from_bytes(b)?;"), ("a.rs", "let pk = kyber1024::PublicKey::from_bytes(b)?;"), ("a.rs", "use slh_dsa::SigningKey;\nlet k = SigningKey::<Shake128s>::new(&mut rng);"), ("a.rs", "use p256::ecdsa::{Signature, VerifyingKey};"),
+    ("a.rs", "use openssl::sign::Signer;\nlet k = PKey::hmac(b)?;\nlet s = Signer::new(MessageDigest::sha256(), &k)?;"), ("a.rs", "let s = Signer::new(name);"), ("a.rs", "use mldsa::VerifyingKey;\nlet v = VerifyingKey::from_bytes(b)?;"),
+    ("a.ts", "const p = wallet.getPublicKey(k);"), ("a.rs", "fn key() -> p256::SecretKey { self.key }"),
+])
+def test_other_rust_keys_are_left_alone(tmp_path, name, code): assert found(put(tmp_path, name, code)) == []
+
+
+@pytest.mark.parametrize("name, code, algorithm, job", [
+    ("A.cs", 'using Org.BouncyCastle.Security;\nvar s = SignerUtilities.GetSigner("SHA256withECDSA");', "SHA256withECDSA", "signature"), ("A.cs", 'using Org.BouncyCastle.Security;\nvar g = GeneratorUtilities.GetKeyPairGenerator("ECDSA");', "ECDSA", "keys"),
+    ("A.cs", "using Org.BouncyCastle.Crypto.Engines;\nvar e = new RsaEngine();", "RSA", "keys"), ("A.cs", 'using Org.BouncyCastle.Security;\nvar a = AgreementUtilities.GetBasicAgreement("ECDH");', "ECDH", "secrecy"),
+    ("A.cs", "using Jose;\nvar t = JWT.Encode(p, key, JwsAlgorithm.ES256);", "ES256 token", "signature"), ("A.cs", "using Jose;\nvar t = JWT.Encode(p, key, JweAlgorithm.RSA_OAEP_256, JweEncryption.A256GCM);", "RSA_OAEP_256", "secrecy"),
+    ("A.cs", "var k = CngKey.Create(CngAlgorithm.ECDsaP256);", "ECDSA", "signature"), ("A.cs", "var k = CngKey.Create(CngAlgorithm.ECDiffieHellmanP256);", "ECDH", "secrecy"),
+    ("A.cs", "using NSec.Cryptography;\nvar a = SignatureAlgorithm.Ed25519;", "Ed25519", "signature"), ("A.cs", "using NSec.Cryptography;\nvar a = KeyAgreementAlgorithm.X25519;", "X25519", "secrecy"),
+    ("A.cs", "using Nethereum.Signer;\nvar k = new EthECKey(priv);", "secp256k1", "signature"), ("A.cs", "using Azure.Security.KeyVault.Keys;\nvar k = await client.CreateRsaKeyAsync(o);", "RSA", "keys"),
+    ("A.java", "import org.web3j.crypto.*;\nvar k = Keys.createEcKeyPair();", "secp256k1", "signature"), ("A.java", "import org.web3j.crypto.Credentials;\nvar c = Credentials.create(pk);", "secp256k1", "signature"),
+    ("A.java", 'import com.google.crypto.tink.*;\nvar h = KeysetHandle.generateNew(KeyTemplates.get("ECDSA_P256"));', "ECDSA_P256", "signature"), ("A.java", 'import com.google.crypto.tink.*;\nvar t = KeyTemplates.get("ED25519");', "Ed25519", "signature"),
+    ("A.java", 'import com.google.crypto.tink.*;\nvar t = KeyTemplates.get("ECIES_P256_HKDF_HMAC_SHA256_AES128_GCM");', "ECIES_P256_HKDF_HMAC_SHA256_AES128_GCM", "secrecy"),
+    ("A.java", "import com.jcraft.jsch.*;\nvar k = KeyPair.genKeyPair(jsch, KeyPair.RSA);", "RSA", "keys"),
+])
+def test_csharp_and_java_libraries(tmp_path, name, code, algorithm, job): assert found(put(tmp_path, name, code)) == [(algorithm, job)]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("A.cs", "var e = new RsaEngine();"), ("A.cs", "using Jose;\nvar t = JWT.Encode(p, key, JwsAlgorithm.HS256);"), ("A.cs", "using Jose;\nvar t = JweAlgorithm.A256KW;"), ("A.cs", "var a = CngAlgorithm.Sha256;"), ("A.cs", "var a = SignatureAlgorithm.Ed25519Like;"),
+    ("A.cs", 'using Org.BouncyCastle.Security;\nvar g = GeneratorUtilities.GetKeyGenerator("AES");'), ("A.cs", "using Org.BouncyCastle.Security;\nvar s = MacUtilities.GetMac(\"HMACSHA256\");"), ("A.java", "var c = Credentials.create(user, pass);"),
+    ("A.java", 'import com.google.crypto.tink.*;\nvar t = KeyTemplates.get("AES256_GCM");'), ("A.java", "import org.web3j.crypto.Hash;\nvar h = Hash.sha3(b);"), ("A.java", "var k = KeyPair.genKeyPair(x);"),
+])
+def test_the_rest_of_those_libraries_is_left_alone(tmp_path, name, code): assert found(put(tmp_path, name, code)) == []
+
+
+ANY_KEY = ("key, type not in the code", "keys")
+
+
+@pytest.mark.parametrize("name, code, expected", [
+    ("a.py", "from cryptography.hazmat.primitives import serialization\nk = serialization.load_pem_private_key(d, password=None)\ns = k.sign(m)", ANY_KEY),
+    ("a.py", "from cryptography.hazmat.primitives.serialization import load_ssh_public_key\nk = load_ssh_public_key(d)", ANY_KEY),
+    ("a.py", "from cryptography.hazmat.primitives.serialization import load_der_private_key\nk = load_der_private_key(\n    d, None)", ANY_KEY),
+    ("a.js", "const crypto = require('crypto');\nconst k = crypto.createPrivateKey(pem);", ANY_KEY),
+    ("a.ts", "import { createPublicKey } from 'node:crypto';\nconst k = createPublicKey({ key: pem, format: 'pem' });", ANY_KEY),
+    ("a.ts", "import { importPKCS8 } from 'jose';\nconst k = await importPKCS8(pem, alg);", ANY_KEY),
+    ("a.ts", "import * as jose from 'jose';\nconst k = await jose.importSPKI(pem, alg);", ANY_KEY),
+    ("a.go", "import \"crypto/x509\"\nk, err := x509.ParsePKCS8PrivateKey(b)", ANY_KEY),
+    ("a.go", "import \"crypto/x509\"\nk, err := x509.ParsePKIXPublicKey(b)", ANY_KEY),
+    ("a.rs", "use openssl::pkey::PKey;\nlet k = PKey::private_key_from_pem(b)?;", ANY_KEY),
+    ("a.rs", "use openssl::pkey::PKey;\nlet k = PKey::public_key_from_der(b)?;", ANY_KEY),
+    ("a.sh", "minisign -G -p a.pub -s a.key", ("Ed25519", "signature")),
+    ("a.sh", "opendkim-genkey -b 2048 -d example.com -s mail", ("RSA", "signature")),
+    ("a.yaml", "dkim:\n  keyType: rsa-sha256", ("RSA", "signature")),
+    ("a.yaml", "dkim:\n  algorithm: \"ed25519-sha256\"", ("Ed25519", "signature")),
+])
+def test_keys_read_from_a_file_and_email_signing(tmp_path, name, code, expected): assert expected in found(put(tmp_path, name, code))
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.py", "def load_pem_private_key(data, password): pass"), ("a.py", "from cryptography.hazmat.primitives.serialization import load_pem_private_key"),
+    ("a.py", "from keys import load_pem_private_key\nk = load_pem_private_key(d)"), ("a.py", "from cryptography.hazmat.primitives import serialization\np = serialization.load_pem_parameters(d)"),
+    ("a.js", "const k = wallet.createPublicKey(name);"), ("a.js", "const crypto = require('crypto');\nconst k = crypto.createSecretKey(b);"), ("a.js", "const k = await importPKCS8(pem, alg);"),
+    ("a.go", "c, err := x509.ParseCertificate(b)"), ("a.rs", "let k = PKey::hmac(b)?;"), ("a.sh", "minisign -Vm file -P key"), ("a.sh", "echo run opendkim-genkey first"),
+    ("a.yaml", "image: app@sha256-rsa"), ("a.yaml", "webhook: hmac-sha256"),
+])
+def test_names_close_to_key_loading_are_left_alone(tmp_path, name, code): assert found(put(tmp_path, name, code)) == []
+
+
+def test_a_key_whose_type_is_named_on_the_same_line_is_listed_once(tmp_path):
+    assert found(put(tmp_path, "a.ts", "import { importPKCS8 } from 'jose';\nconst k = await importPKCS8(pem, 'RS256');")) == [("RS256 token", "signature")]
+
+
+@pytest.mark.parametrize("name, code, algorithm", [
+    ("a.py", "from ecdsa import NIST256p, SigningKey as SK\nk = SK.generate(curve=NIST256p)", "ECDSA"),
+    ("a.py", "from nacl.signing import SigningKey as Ed\nk = Ed.generate()", "Ed25519"),
+    ("a.js", 'const { generateKeyPairSync: make } = require("crypto");\nmake("rsa", { modulusLength: 2048 });', "rsa"),
+    ("a.ts", 'import { generateKeyPairSync as make } from "node:crypto";\nmake("ec", { namedCurve: "P-256" });', "ec"),
+    ("a.rs", "use ed25519_dalek::SigningKey as Ed;\nlet k = Ed::generate(&mut rng);", "Ed25519"),
+    ("a.rs", "use p256::{ecdsa::{SigningKey as P256Key, Signature}, pkcs8};\nlet k = P256Key::random(&mut rng);", "ECDSA"),
+    ("a.rs", "use rsa::{pkcs1, RsaPrivateKey as Key};\nlet k = Key::new(&mut rng, 2048);", "RSA"),
+    ("a.py", "from joserfc.jwk import RSAKey\nk = RSAKey.generate_key(2048)", "RSA"), ("a.py", "from authlib.jose import ECKey\nk = ECKey.import_key(data)", "elliptic curve"),
+    ("a.py", "from joserfc.jwk import OKPKey\nk = OKPKey.generate_key('X25519')", "X25519"),
+])
+def test_keys_made_under_another_name(tmp_path, name, code, algorithm): assert [a for a, _ in found(put(tmp_path, name, code))] == [algorithm]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.js", 'import { readFile as make } from "node:fs";\nmake("rsa", cb);'), ("a.rs", "use std::collections::HashMap as SigningKey2;\nlet k = SigningKey2::new();"),
+    ("a.rs", "use ring::digest as d;\nlet h = d::digest(&d::SHA256, b);"), ("a.py", "from mylib import RSAKey\nk = RSAKey.generate_key(2048)"),
+])
+def test_other_renamed_names_are_left_alone(tmp_path, name, code): assert found(put(tmp_path, name, code)) == []
+
+
+@pytest.mark.parametrize("name, code, has", [
+    ("a.py", "if len(public_key) != 32: raise ValueError", 32), ("a.py", "if len(self.pubkey) not in (33, 65): raise ValueError", 33), ("a.py", "if 32 != len(peer.public_key_bytes): raise ValueError", 32),
+    ("a.js", "if (publicKey.length !== 65) throw new Error('bad');", 65), ("a.go", "if len(pubKey) != 32 { return err }", 32), ("a.rs", "if public_key.len() != 32 { return Err(e); }", 32),
+    ("A.java", "if (publicKey.length != 32) throw e;", 32), ("a.cs", "if (publicKey.Length != 32) throw e;", 32),
+])
+def test_code_that_expects_an_old_public_key(tmp_path, name, code, has):
+    assert [(b.what, b.has, b.needs) for b in put(tmp_path, name, code)["breaks"]] == [("code expects the old public key length", has, 1952)]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.py", "if len(public_keys) == 32: stop()"), ("a.py", "if len(public_key_id) == 64: stop()"), ("a.py", "if len(public_key_hash) == 32: stop()"),
+    ("a.py", "if len(public_key) > 0: go()"), ("a.js", "if (publicKeys.length === 32) stop();"), ("a.js", "if (publicKeyUrl.length > 132) stop();"),
+])
+def test_other_lengths_near_a_public_key(tmp_path, name, code): assert put(tmp_path, name, code)["breaks"] == []
+
+
+@pytest.mark.parametrize("name, code, has", [
+    ("a.sql", "CREATE TABLE a (jwt TINYTEXT);", 255), ("a.sql", "CREATE TABLE a (`signature` TINYBLOB NOT NULL);", 255),
+    ("a.ts", "class A {\n  @IsString()\n  @MaxLength(128)\n  signature: string;\n}", 128), ("a.ts", "class A {\n  @Length(64, 130)\n  publicKey: string;\n}", 130),
+])
+def test_more_limits_that_are_too_small(tmp_path, name, code, has): assert [b.has for b in put(tmp_path, name, code)["breaks"]] == [has]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.sql", "CREATE TABLE a (signature MEDIUMTEXT, signature_note TINYTEXT, webhook_signature TINYTEXT);"), ("a.ts", "class A {\n  @Length(64)\n  signature: string;\n}"), ("a.ts", "class A {\n  @MaxLength(8000)\n  signature: string;\n}"),
+])
+def test_limits_that_are_fine(tmp_path, name, code): assert put(tmp_path, name, code)["breaks"] == []
+
+
+@pytest.mark.parametrize("name, code, algorithms", [
+    ("application.yml", "jwt:\n  algorithm: ${JWT_ALG:RS256}", ["RS256 token"]), ("compose.yml", "services:\n  web:\n    environment:\n      JWT_ALGORITHM: ${JWT_ALG:-ES256}", ["ES256 token"]), ("A.java", '@Value("${jwt.algorithm:RS256}") String alg;', ["RS256 token"]),
+    ("a.yaml", "keyAlgorithm: ECDSA", ["ECDSA"]), ("a.yaml", "private_key_type: rsa", ["RSA"]), ("a.toml", 'key_type = "ecdsa"', ["ECDSA"]), ("a.yaml", "keyType: ed25519  # for the gateway", ["Ed25519"]), ("a.yaml", "keyType: RSA4096", ["RSA"]),
+    ("a.yaml", "signatureAlgorithm: SHA256WithRSA", ["RSA"]), ("a.yaml", "signature_algorithm: ecdsa-with-SHA256", ["ECDSA"]), ("a.tf", 'resource "tls_private_key" "b" { algorithm = "ECDSA" }', ["ECDSA"]),
+    ("a.go", 'import "github.com/libp2p/go-libp2p/core/crypto"\nk, _, _ := crypto.GenerateKeyPair(crypto.Ed25519, -1)', ["Ed25519"]), ("a.ts", "generateRegistrationOptions({ supportedAlgorithmIDs: [-7, -257] });", ["ES256 passkey", "RS256 passkey"]),
+])
+def test_settings_that_name_an_algorithm(tmp_path, name, code, algorithms): assert [a for a, _ in found(put(tmp_path, name, code))] == algorithms
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.yaml", "keyAlgorithm: AES"), ("a.yaml", "key_type: string"), ("a.yaml", "jwt:\n  algorithm: ${JWT_ALG:HS256}"), ("a.yaml", "signatureAlgorithm: HMAC-SHA256"), ("a.yaml", "# keyAlgorithm: ECDSA"), ("a.yaml", "monkey_type: rsa_team"),
+    ("a.go", 'import "example.com/crypto"\nk := crypto.GenerateKeyPair(crypto.Ed25519, -1)'), ("a.ts", "verify({ supportedAlgorithmIDs: [-70] });"),
+])
+def test_settings_that_name_something_else(tmp_path, name, code): assert found(put(tmp_path, name, code)) == []
+
+
+@pytest.mark.parametrize("name, code, algorithms", [
+    ("ipsec.conf", "conn a\n    ike=aes256-sha256-modp2048!\n    esp=aes256-sha256-ecp256!", ["modp2048", "ecp256"]), ("swanctl.conf", "a {\n  proposals = aes256-sha256-x25519\n}", ["x25519"]), ("swanctl.conf", "a {\n  proposals = aes256gcm16-prfsha384-ecp384bp\n}", ["ecp384bp"]),
+    ("client.ovpn", "client\ntls-groups X25519:secp256r1", ["X25519:secp256r1"]), ("server.conf", "ecdh-curve secp384r1", ["secp384r1"]), ("server.conf", "dh dh2048.pem", ["Diffie-Hellman"]),
+    ("server.conf", "tls-cipher TLS-ECDHE-RSA-WITH-AES-256-GCM-SHA384", ["TLS-ECDHE-RSA-WITH-AES-256-GCM-SHA384"]), ("openssl.cnf", "[tls]\nGroups = X25519:P-256", ["X25519:P-256"]), ("a.yaml", "ssh:\n  kex: [curve25519-sha256]", ["curve25519-sha256"]),
+])
+def test_vpn_and_tls_settings(tmp_path, name, code, algorithms): assert found(put(tmp_path, name, code)) == [(a, "secrecy") for a in algorithms]
+
+
+@pytest.mark.parametrize("name, code, algorithm", [
+    ("a.go", 'import "github.com/btcsuite/btcd/btcec/v2"\nk, err := btcec.NewPrivateKey()', "secp256k1"), ("a.go", 'import "github.com/btcsuite/btcd/btcec/v2/schnorr"\ns, err := schnorr.Sign(k, h)', "secp256k1"),
+    ("a.go", 'import "github.com/cloudflare/circl/sign/ed448"\ned448.GenerateKey(rand.Reader)', "Ed448"), ("a.go", 'import "github.com/cloudflare/circl/dh/x448"\nx448.Shared(&a, &b, &c)', "X448"), ("a.go", 'import "aidanwoods.dev/go-paseto"\nk := paseto.NewV4AsymmetricSecretKey()', "Ed25519"),
+    ("a.go", 'import "github.com/emersion/go-msgauth/dkim"\ndkim.Sign(w, r, o)', "RSA or Ed25519"), ("a.py", "import dkim\ns = dkim.sign(m, a, b, k)", "RSA or Ed25519"), ("a.py", "from solders.keypair import Keypair\nk = Keypair()", "Ed25519"),
+    ("a.js", "const { V4 } = require('paseto');\nawait V4.sign(p, k)", "Ed25519"), ("a.js", "import { Ed25519Keypair } from '@mysten/sui/keypairs/ed25519';\nconst k = new Ed25519Keypair()", "Ed25519"), ("a.js", "const k = ECPair.makeRandom()", "secp256k1"),
+    ("a.js", "const acme = require('acme-client');\nawait acme.crypto.createPrivateRsaKey()", "RSA"), ("a.rs", "use crypto_box::{SalsaBox, SecretKey};\nlet b = SalsaBox::new(&p, &s);", "X25519"), ("a.rs", "use p256::ecdh;\nlet s = ecdh::diffie_hellman(a, b);", "ECDH"),
+    ("a.rs", "use k256::{PublicKey, ecdh::EphemeralSecret};\nlet s = EphemeralSecret::random(&mut r);", "ECDH"), ("a.rs", "use libp2p::identity;\nlet k = identity::Keypair::generate_ed25519();", "Ed25519"), ("a.rs", "use solana_sdk::signature::Keypair;\nlet k = Keypair::new();", "Ed25519"),
+    ("a.sh", "acme.sh --issue -d a.com --keylength ec-256", "elliptic curve"), ("a.sh", "acme.sh --issue -d a.com --keylength 4096", "RSA"), ("a.sh", "lego --key-type ec256 --domains a.com run", "elliptic curve"), ("a.sh", "aws ec2 create-key-pair --key-name k --key-type ed25519", "Ed25519"),
+    ("a.sh", "aws ec2 create-key-pair --key-name k", "RSA"), ("a.sh", "openssl x509 -req -in r.csr -CA ca.pem -CAkey ca.key -out c.pem", "certificate signature, type not in the code"),
+])
+def test_more_libraries_and_commands(tmp_path, name, code, algorithm): assert [a for a, _ in found(put(tmp_path, name, code))] == [algorithm]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("ipsec.conf", "    ike=aes256-sha384-x25519-ke1_mlkem768"), ("ipsec.conf", "    esp=aes256gcm16"), ("ipsec.conf", "#    ike=aes256-sha256-modp2048"), ("a.conf", "proposals = 5"), ("a.conf", "groups = admin,users"), ("server.conf", "dh none"),
+    ("server.conf", "tls-cipher TLS-AES-256-GCM-SHA384"), ("a.py", "Keypair = namedtuple('K', 'a b')\nk = Keypair(1, 2)"), ("a.go", 'import "example.com/schnorr2"\nschnorr.Sign(k)'), ("a.js", "V4.sign(p, k)"),
+    ("a.js", "new Ed25519Keypair()"), ("a.rs", "use p256::ecdh;\nfn diffie_hellman(a: A) {}"), ("a.rs", "let k = Keypair::new();"), ("a.sh", "openssl x509 -in c.pem -noout -text"), ("a.sh", "aws ec2 describe-key-pairs"),
+])
+def test_names_that_only_look_like_those(tmp_path, name, code): assert found(put(tmp_path, name, code)) == []
+
+
+def test_a_vpn_that_already_uses_the_new_key_exchange(tmp_path): assert found(put(tmp_path, "server.conf", "tls-groups X25519MLKEM768")) == [("X25519MLKEM768", "done")]
+
+
+@pytest.mark.parametrize("name, code, has", [
+    ("a.py", "class S(Schema):\n    signature = fields.Str(required=True, validate=validate.Length(max=128))", 128), ("a.js", "const t = sqliteTable('t', { signature: text('signature', { length: 128 }) })", 128), ("a.ts", "body: t.Object({ signature: t.String({ maxLength: 128 }) })", 128),
+    ("a.js", "app.post('/x', body('signature').isString().isLength({ min: 1, max: 132 }), h)", 132), ("a.go", 'field.String("signature").NotEmpty().MaxLen(128),', 128), ("A.kt", 'val signature = varchar("signature", 128)', 128),
+    ("A.java", "byte[] sig = Arrays.copyOfRange(d, 0, 64);", 64), ("A.java", "byte[] signature = Arrays.copyOf(d, 64);", 64), ("a.cs", "Span<byte> sig = stackalloc byte[64];", 64),
+])
+def test_limits_in_more_libraries(tmp_path, name, code, has): assert [b.has for b in put(tmp_path, name, code)["breaks"]] == [has]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.go", "if len(sigs) != 64 {"), ("a.py", "assert len(signatures) == 128"), ("a.js", "if (tx.signatures.length > 64) stop();"), ("a.rs", "if signatures.len() > 64 { return }"), ("a.py", "assert 64 == len(signatures)"),      # how many there are
+    ("a.py", "name = fields.Str(validate=validate.Length(max=128))"), ("a.js", "body('name').isLength({ max: 132 }); use(signature)"), ("A.java", "byte[] key = Arrays.copyOfRange(d, 0, 64);"), ("A.kt", 'val signatureName = varchar("name", 128)'), ("a.cs", "Span<byte> signal = stackalloc byte[64];"),
+])
+def test_counts_and_other_fields_are_not_limits(tmp_path, name, code): assert put(tmp_path, name, code)["breaks"] == []
+
+
+@pytest.mark.parametrize("name, code, algorithm, job", [
+    ("A.java", "RSAPublicKey k = (RSAPublicKey) cert.getPublicKey();", "RSA", "keys"), ("A.java", 'ECPrivateKey k = (ECPrivateKey) store.getKey("a", pw);', "elliptic curve", "keys"), ("A.kt", "val k = cert.publicKey as RSAPublicKey", "RSA", "keys"),
+    ("A.kt", "val k = (store.getKey(a, p) as ECPrivateKey)", "elliptic curve", "keys"), ("A.scala", "val k = cert.getPublicKey.asInstanceOf[RSAPublicKey]", "RSA", "keys"), ("A.java", "RSAPrivateKey k = RsaKeyConverters.pkcs8().convert(in);", "RSA", "keys"),
+    ("A.java", "JwtDecoder d = NimbusJwtDecoder.withPublicKey(key).build();", "RSA", "signature"), ("A.java", "new JWEHeader(JWEAlgorithm.RSA_OAEP_256, EncryptionMethod.A256GCM);", "RSA_OAEP_256", "secrecy"),
+    ("A.java", "new JWEHeader.Builder(JWEAlgorithm.ECDH_ES_A256KW, EncryptionMethod.A256GCM);", "ECDH_ES_A256KW", "secrecy"), ("A.java", "jwe.setAlgorithmHeaderValue(KeyManagementAlgorithmIdentifiers.RSA_OAEP_256);", "RSA_OAEP_256", "secrecy"),
+    ("A.java", 'p.setNamedGroups(new String[]{"x25519", "secp256r1"});', "x25519", "secrecy"), ("a.go", 'import "github.com/go-jose/go-jose/v4"\nvar r = jose.Recipient{Algorithm: jose.RSA_OAEP, Key: k}', "RSA_OAEP", "secrecy"),
+    ("a.go", 'import "github.com/lestrrat-go/jwx/v2/jwa"\nvar o = jwt.WithKey(jwa.ECDH_ES, k)', "ECDH_ES", "secrecy"), ("values.yaml", 'config:\n  ssl-ecdh-curve: "X25519:prime256v1"', "X25519:prime256v1", "secrecy"),
+    ("a.yaml", "ssl_ecdh_curve: X25519", "X25519", "secrecy"), ("a.yaml", "keyType: rsa4096", "RSA", "keys"), ("a.py", "XMLSigner(signature_algorithm='rsa-sha256')", "RSA", "signature"), ("a.cs", 'new CreateRsaKeyOptions("a")', "RSA", "keys"),
+    ("a.cs", 'new CreateEcKeyOptions("a")', "elliptic curve", "keys"), ("a.rs", "let i = age::x25519::Identity::generate();", "X25519", "secrecy"), ("a.rs", "use secp256k1::Secp256k1;\nlet (s, p) = secp.generate_keypair(&mut rng);", "secp256k1", "signature"),
+    ("a.sh", "./easyrsa build-ca nopass", "RSA", "keys"),
+])
+def test_java_keys_and_encrypted_tokens_and_more_settings(tmp_path, name, code, algorithm, job): assert (algorithm, job) in found(put(tmp_path, name, code))
+
+
+@pytest.mark.parametrize("name, code", [
+    ("A.java", "SecretKey k = (SecretKey) store.getKey(alias, pw);"), ("A.java", "import java.security.interfaces.RSAPublicKey;"), ("A.java", "String k = (String) map.getKey();"), ("A.java", "JWEAlgorithm a = JWEAlgorithm.DIR;"), ("A.java", "use(JWEAlgorithm.A256KW);"),
+    ("A.java", "NimbusJwtDecoder.withSecretKey(k).build();"), ("A.kt", "val k = x.publicKey as String"), ("a.yaml", "ssl-ecdh-curve: auto"), ("a.py", "f(signature_algorithm='hmac-sha256')"), ("a.sh", "./easyrsa init-pki"), ("a.rs", "let k = kem.generate_keypair(&mut rng);"), ("a.go", "var a = other.RSA_OAEP"),
+])
+def test_other_keys_and_settings_are_left_alone(tmp_path, name, code): assert found(put(tmp_path, name, code)) == []
+
+
+def test_a_java_token_check_with_a_key_from_a_certificate_counts_once(tmp_path):
+    assert found(put(tmp_path, "A.java", "Algorithm a = Algorithm.RSA256((RSAPublicKey) jwk.getPublicKey(), null);")) == [("RSA256", "signature")]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.sql", "CREATE TABLE songs (time_signature VARCHAR(8), key_signature VARCHAR(16));"), ("models.py", "time_signature = models.CharField(max_length=8)"), ("a.sql", "CREATE TABLE users (forum_signature VARCHAR(255));"),
+    ("a.sql", "CREATE TABLE looks (signature_color VARCHAR(64), signature_style VARCHAR(64), email_signature_html VARCHAR(500));"), ("a.xml", '<column name="signature_type" type="varchar(64)"/>'), ("a.xml", '<column name="title" type="varchar(64)"/>'), ("a.xml", '<column name="signature" type="text"/>'),
+])
+def test_signatures_that_are_not_cryptographic_are_left_alone(tmp_path, name, code): assert put(tmp_path, name, code)["breaks"] == []
+
+
+@pytest.mark.parametrize("name, code, has", [
+    ("changelog.xml", '<column name="signature" type="varchar(256)"/>', 256), ("changelog.xml", '<modifyDataType tableName="t" columnName="public_key" newDataType="VARCHAR(512)"/>', 512), ("T.hbm.xml", '<property name="signature" type="string" length="512"/>', 512),
+    ("a.sql", "CREATE TABLE t (key_signature VARCHAR(128));", 128), ("a.sql", "CREATE TABLE t (public_key BINARY(32));", 32),
+])
+def test_columns_described_in_xml_and_short_ones_that_do_hold_a_key(tmp_path, name, code, has): assert [b.has for b in put(tmp_path, name, code)["breaks"]] == [has]
+
+
+@pytest.mark.parametrize("name, code, expected", [
+    ("a.py", "from cryptography.hazmat.primitives.hpke import KEM, Suite\ns = Suite(KEM.X25519, k, a)", ("HPKE with X25519", "secrecy")), ("a.py", "s = CipherSuite.new(KEMId.DHKEM_P256_HKDF_SHA256, k, a)", ("HPKE with P256", "secrecy")),
+    ("a.ts", 'import { CipherSuite, DhkemX25519HkdfSha256 } from "@hpke/core";\nconst s = new CipherSuite({ kem: new DhkemX25519HkdfSha256(), kdf, aead });', ("HPKE with X25519", "secrecy")), ("a.ts", "const s = new CipherSuite({ kem: KemId.DhkemP256HkdfSha256 });", ("HPKE with P256", "secrecy")),
+    ("a.go", "var s = hpke.NewSuite(hpke.KEM_X25519_HKDF_SHA256, kdf, aead)", ("HPKE with X25519", "secrecy")), ("a.go", "t := hybrid.DHKEM_X25519_HKDF_SHA256_HKDF_SHA256_AES_256_GCM_Key_Template()", ("HPKE with X25519", "secrecy")),
+    ("a.rs", "use hpke::kem::X25519HkdfSha256;\nlet (sk, pk) = X25519HkdfSha256::gen_keypair(&mut rng);", ("HPKE with X25519", "secrecy")), ("a.rs", "let h = Hpke::new(Mode::Base, KemAlgorithm::DhKem25519, kdf, aead);", ("HPKE with X25519", "secrecy")),
+    ("A.java", "HPKE h = new HPKE(HPKE.mode_base, HPKE.kem_X25519_SHA256, HPKE.kdf_HKDF_SHA256, HPKE.aead_AES_GCM128);", ("HPKE with X25519", "secrecy")), ("a.json", '{"suite": "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519"}', ("HPKE with X25519", "secrecy")),
+    ("A.java", 'import com.google.crypto.tink.*;\nvar t = KeyTemplates.get("DHKEM_X25519_HKDF_SHA256_HKDF_SHA256_AES_256_GCM");', ("HPKE with X25519", "secrecy")),
+    ("a.js", "import tweetnacl from 'tweetnacl';\nconst k = tweetnacl.box.keyPair();", ("X25519", "secrecy")), ("a.js", "const lib = require('tweetnacl');\nconst s = lib.sign.detached(m, k);", ("Ed25519", "signature")),
+    ("a.js", "const { box } = require('tweetnacl');\nconst k = box.keyPair();", ("X25519", "secrecy")), ("a.js", "import { sign as edSign } from 'tweetnacl';\nconst s = edSign.detached(m, k);", ("Ed25519", "signature")),
+    ("a.js", "import { generateKey } from 'openpgp';\nconst k = await generateKey({ type: 'ecc', userIDs: [] });", ("OpenPGP", "keys")), ("a.js", "const selfsigned = require('selfsigned');\nconst p = selfsigned.generate(attrs);", ("key, type not in the code", "keys")),
+    ("a.py", "from cryptography.hazmat.primitives.hpke import KEM, Suite\ns = Suite(KEM.MLKEM768_X25519, k, a)", ("MLKEM768_X25519", "done")), ("a.go", "k := hpke.MLKEM768X25519()", ("MLKEM768X25519", "done")),
+    ("a.js", "import { ml_kem768 } from '@noble/post-quantum/ml-kem';\nconst k = ml_kem768.keygen();", ("ml_kem768", "done")),
+])
+def test_hpke_and_names_taken_from_javascript_libraries(tmp_path, name, code, expected): assert found(put(tmp_path, name, code)) == [expected]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.py", "x = KEM.X25519"), ("a.ts", "import { CipherSuite, DhkemX25519HkdfSha256 } from '@hpke/core';"), ("a.rs", "use hpke::kem::X25519HkdfSha256;"), ("a.js", "const { sign } = require('jsonwebtoken');\nconst b = box.keyPair(); const s = sign.detached(m);"),
+    ("a.js", "import { box } from './layout';\nconst k = box.open();"), ("a.js", "import { generateKey } from './cache';\nconst k = generateKey({ id });"),
+])
+def test_hpke_and_library_names_from_elsewhere_are_left_alone(tmp_path, name, code): assert found(put(tmp_path, name, code)) == []
+
+
+@pytest.mark.parametrize("name, code, has", [
+    ("gunicorn.conf.py", "limit_request_field_size = 4094", 4094), ("i.yaml", 'metadata:\n  annotations:\n    nginx.ingress.kubernetes.io/proxy-buffer-size: "4k"', 4096), ("cm.yaml", 'data:\n  large-client-header-buffers: "4 4k"', 4096),
+    ("a.py", "payload, sig = data[:-64], data[-64:]", 64), ("a.go", "msg, sig := data[:len(data)-64], data[len(data)-64:]", 64),
+])
+def test_more_places_that_are_too_small(tmp_path, name, code, has): assert [b.has for b in put(tmp_path, name, code)["breaks"]] == [has]
+
+
+@pytest.mark.parametrize("name, code", [("gunicorn.conf.py", "limit_request_field_size = 8190"), ("i.yaml", 'nginx.ingress.kubernetes.io/proxy-buffer-size: "16k"'), ("a.py", "head, design = data[:-64], data[-64:]"), ("a.py", "msg, sig = data[:-32], data[-32:]")])
+def test_places_that_are_big_enough_are_left_alone(tmp_path, name, code): assert put(tmp_path, name, code)["breaks"] == []
+
+
+def test_a_line_that_repeats_is_reported_every_time(tmp_path):
+    assert [u.line for u in put(tmp_path, "a.py", "x = 1\nk = rsa.generate_private_key(a, b)\nx = 1\nk = rsa.generate_private_key(a, b)")["uses"]] == [2, 4]
