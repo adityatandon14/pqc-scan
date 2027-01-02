@@ -72,10 +72,11 @@ RULES = [
     r("java", r"\bKeyAgreement\.getInstance\(\s*\"([^\"]+)\"", "$1", SECRECY),
     r("java", r"\bCipher\.getInstance\(\s*\"(RSA|ECIES)\b", "$1", SECRECY),
     r("java", r"\bSignature\.getInstance\(\s*\"([^\"]*(?:RSA|DSA|Ed25519|Ed448|PSS)[^\"]*)\"", "$1", SIGNATURE),
-    r("java", r"\bKey(?:PairGenerator|Factory)\.getInstance\(\s*\"(RSA|RSASSA-PSS|EC|ECDSA|ECDH|DSA|DH|DiffieHellman|X25519|X448|Ed25519|Ed448|XDH|EdDSA)\"", "$1", KEYS),
-    r("java", r"\b(?:Signature|KeyAgreement|KeyPairGenerator)\.getInstance\(\s*[A-Za-z_]", "chosen at runtime", KEYS),
+    r("java", r"\bKey(?:PairGenerator|Factory)\.getInstance\(\s*\"(RSA|RSASSA-PSS|EC|ECDSA|ECDH|DSA|DH|DiffieHellman|X25519|X448|Ed25519|Ed448|XDH|EdDSA)\"", "$1", KEYS), r("java", r"\bKey(?:PairGenerator|Factory)\.getInstance\(\s*\"(rsa|dsa|ec|ed25519)\"", "$1", KEYS),      # Java ignores capitals here
+    r("java", r"\b(?:Signature|KeyAgreement|KeyPairGenerator|KeyFactory)\.getInstance\(\s*[A-Za-z_]|\bnew\s+JcaContentSignerBuilder\(\s*[A-Za-z_](?!.*\"SHA)", "chosen at runtime", KEYS),
     r("java", r"\bAlgorithm\.((?:RSA|ECDSA)(?:256|384|512))\(", "$1", SIGNATURE),
     r("java", r"\bnew\s+(RSA|ECDH|X25519)(?:En|De)crypter\(", "$1", SECRECY), r("java", r"\bnew\s+(RSA|ECDSA|Ed25519)(?:SSA)?(?:Signer|Verifier)\(", "$1", SIGNATURE),      # Nimbus
+    r("java", r"\bnew\s+(RSA|EC)KeyGenerator\(", "$1", KEYS, needs="nimbusds"), r("java", r"\bnew\s+OctetKeyPairGenerator\(\s*(?:Curve\.)?(Ed25519|Ed448)", "$1", SIGNATURE, needs="nimbusds"), r("java", r"\bnew\s+OctetKeyPairGenerator\(\s*(?:Curve\.)?(X25519|X448)", "$1", SECRECY, needs="nimbusds"),
     # JavaScript and TypeScript
     r("js", r"\bgenerateKeyPair(?:Sync)?\(\s*['\"](rsa|rsa-pss|ec|dsa|dh|ed25519|ed448|x25519|x448)['\"]", "$1", KEYS),
     r("js", r"\bcrypto\.(?:sign|verify)\(\s*(?:null|undefined|['\"](?:RSA-)?SHA\d+['\"])\s*,", "RSA, ECDSA or Ed25519", SIGNATURE, re.I),
@@ -170,7 +171,7 @@ RULES = [
     r("python java js go csharp rust", r"['\"._]((?:RSA|EC)_SIGN_\w*\d\w*)\b", "$1", SIGNATURE, needs="_SIGN_"), r("python java js go csharp rust", r"['\"._](RSA_DECRYPT_OAEP_\w+)\b", "$1", SECRECY, needs="RSA_DECRYPT"),
     r("go", r"\btypes\.SigningAlgorithmSpec(Ecdsa|Rsassa)\w+", "$1", SIGNATURE, needs="SigningAlgorithmSpec"), r("go", r"\btypes\.(?:KeySpec|CustomerMasterKeySpec|DataKeyPairSpec)(Rsa|Ecc)\w+", "$1", KEYS, needs="Spec"),
     # A Java signature name kept in a constant, and passkeys, which name their algorithm by number
-    r("java", r"\"(SHA\d+with(?:RSA|ECDSA|DSA)(?:andMGF1)?)\"", "$1", SIGNATURE, needs="with"),
+    r("java", r"\"(SHA-?\d+[wW][iI][tT][hH](?:RSA|ECDSA|DSA)(?:andMGF1|AndMGF1|Encryption)?)\"", "$1", SIGNATURE, needs=re.compile("with(?:RSA|ECDSA|DSA)", re.I)),
     r("js", r"\balg['\"]?\s*:\s*-7\b", "ES256 passkey", SIGNATURE, needs="alg"), r("js", r"\balg['\"]?\s*:\s*-257\b", "RS256 passkey", SIGNATURE, needs="alg"), r("js", r"\balg['\"]?\s*:\s*-8\b", "EdDSA passkey", SIGNATURE, needs="alg"),
     # Keys made on the command line, in scripts, Dockerfiles and CI settings
     r("shell config", r"\bopenssl\s+gen(rsa)\b", "RSA", KEYS, needs="openssl"), r("shell config", r"\s-newkey\s+['\"]?(rsa|dsa|ec|ed25519)\b", "$1", KEYS, re.I, needs="-newkey"),

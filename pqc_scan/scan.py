@@ -97,7 +97,7 @@ def uses(lines: list[str], lang: str, path: str, test: bool) -> list[Use]:
                     opens, whole = list_around(lines, n)
                     if SWITCHED_OFF.search(opens) or ("tls.C" in m[0] or "tls.X" in m[0] or "kx_group" in m[0] or "NamedGroup" in m[0]) and "MLKEM" in whole: continue      # turned off, or already paired with ML-KEM
                 name = rule.algorithm.replace("$1", m.group(1).strip() if m.groups() else "")
-                if lang in ("shell", "config", "go", "csharp", "rust"): name = rules.SPELLING.get(name, name)
+                if lang in ("shell", "config", "go", "csharp", "rust", "java"): name = rules.SPELLING.get(name, name)
                 if rule.job == rules.SECRECY and re.search(r"mlkem|ml-kem|sntrup", name, re.I):
                     continue                                            # a hybrid list: the DONE rule reports it
                 if (name, rule.job) not in seen:

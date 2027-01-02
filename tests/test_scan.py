@@ -663,3 +663,15 @@ def test_node_calls_with_the_algorithm_in_a_variable(tmp_path, code, algorithm, 
     "const crypto = require('crypto');\nconst k = await generateKeyPair(opts);", "const crypto = require('./crypto');\nconst s = crypto.sign(payload, secret);", "import { generateKeyPairSync } from 'crypto';\nimport { generateKeyPair } from './mine';\nconst k = await generateKeyPair(alg);", "import crypto from 'crypto';\nconst x = a / b; // crypto.sign(alg, data, key)\nconst y = c / d; /* crypto.createSign(alg) */",
     "const a = { b: 1 }; // generateKeyPairSync('rsa', {})", "const r = /x/; /* generateKeyPairSync('rsa', {}) */"])
 def test_leaves_node_calls_with_similar_names_alone(tmp_path, code): assert found(put(tmp_path, "a.js", code)) == []
+
+
+@pytest.mark.parametrize("code, algorithm, job", [
+    ("import com.nimbusds.jose.jwk.gen.*;\nvar k = new RSAKeyGenerator(2048).generate();", "RSA", "keys"), ("import com.nimbusds.jose.jwk.gen.*;\nvar k = new ECKeyGenerator(Curve.P_256).generate();", "elliptic curve", "keys"),
+    ("import com.nimbusds.jose.jwk.gen.*;\nvar k = new OctetKeyPairGenerator(Curve.Ed25519).generate();", "Ed25519", "signature"), ("import com.nimbusds.jose.jwk.gen.*;\nvar k = new OctetKeyPairGenerator(Curve.X25519).generate();", "X25519", "secrecy"),
+    ("g = new JcaContentSignerBuilder(\"SHA256WithECDSA\").build(key);", "SHA256WithECDSA", "signature"), ("g = new JcaContentSignerBuilder(\"SHA256WithRSAEncryption\").build(key);", "SHA256WithRSAEncryption", "signature"),
+    ("g = new JcaContentSignerBuilder(pss ? \"SHA256WITHRSAANDMGF1\" : \"SHA256WithRSAEncryption\").build(key);", "SHA256WithRSAEncryption", "signature"), ("g = new JcaContentSignerBuilder(ALGORITHM).build(key);", "chosen at runtime", "keys"), ("var f = KeyFactory.getInstance(\"rsa\");", "RSA", "keys"), ("var f = KeyFactory.getInstance(algorithm);", "chosen at runtime", "keys")])
+def test_java_calls_missed_in_well_known_projects(tmp_path, code, algorithm, job): assert found(put(tmp_path, "A.java", code)) == [(algorithm, job)]
+
+
+@pytest.mark.parametrize("code", ["var f = SecretKeyFactory.getInstance(algorithm);", "var f = SecretKeyFactory.getInstance(\"PBKDF2WithHmacSHA256\");", "var k = new RSAKeyGenerator(2048);", "var m = Mac.getInstance(algorithm);", "var t = \"shared with RSA\";"])
+def test_leaves_similar_java_alone(tmp_path, code): assert found(put(tmp_path, "A.java", code)) == []
