@@ -710,3 +710,44 @@ def test_python_keys_built_from_their_parts(tmp_path, code, algorithm, job): ass
 
 def test_a_type_name_alone_is_not_a_key(tmp_path):
     assert found(put(tmp_path, "a.py", "def f(n: RSAPublicNumbers) -> None: ...\nclass RSAPublicNumbers(Base):\n    pass\nx: EllipticCurvePublicNumbers\n")) == []
+
+
+@pytest.mark.parametrize("name, code, algorithm, job", [
+    ("a.ts", "import * as openpgp from 'openpgp';\nawait openpgp.encrypt({ message, encryptionKeys: pub });", "OpenPGP", "secrecy"), ("a.ts", "import * as openpgp from 'openpgp';\nawait openpgp.generateKey({ type: 'ecc' });", "OpenPGP", "keys"),
+    ("a.ts", "import * as openpgp from 'openpgp';\nawait openpgp.sign({ message, signingKeys: k });", "OpenPGP", "signature"), ("a.py", "import gnupg\ngpg = gnupg.GPG()\nc = gpg.encrypt(data, recipients)", "OpenPGP", "secrecy"),
+    ("a.go", 'import "golang.org/x/crypto/openpgp"\nw, err := openpgp.Encrypt(out, to, nil, nil, nil)', "OpenPGP", "secrecy"), ("a.go", 'import "github.com/ProtonMail/go-crypto/openpgp"\nerr := openpgp.ArmoredDetachSign(w, e, r, nil)', "OpenPGP", "signature"),
+    ("a.sh", "gpg --batch --encrypt --recipient ops@example.com backup.tar", "OpenPGP", "secrecy"), ("a.sh", "gpg -e -r ops@example.com backup.tar", "OpenPGP", "secrecy"), ("a.sh", "gpg --detach-sign --armor app.tar", "OpenPGP", "signature"), ("a.sh", "gpg --full-generate-key", "OpenPGP", "keys"),
+    ("a.ts", "const c = sodium.crypto_box_seal(m, pk);", "X25519", "secrecy"), ("a.ts", "const s = sodium.crypto_sign_detached(m, sk);", "Ed25519", "signature"), ("a.py", "c = nacl.bindings.crypto_box_easy(m, n, pk, sk)", "X25519", "secrecy"),
+    ("a.ts", "const e = new JSEncrypt();", "RSA", "secrecy"), ("a.ts", "const keys = webpush.generateVAPIDKeys();", "ECDSA", "signature"), ("a.ts", "https.createServer({ ecdhCurve: 'prime256v1' })", "prime256v1", "secrecy"), ("a.ts", "tls.DEFAULT_ECDH_CURVE = 'P-256';", "P-256", "secrecy"),
+    ("a.go", 'import "filippo.io/age"\nk, err := age.GenerateX25519Identity()', "X25519", "secrecy"), ("a.go", "k, err := wgtypes.GeneratePrivateKey()", "X25519", "secrecy"), ("a.go", "b := x509.MarshalPKCS1PrivateKey(k)", "RSA", "keys"), ("a.go", "k, err := secp256k1.GeneratePrivateKey()", "secp256k1", "signature"),
+    ("a.py", "k = asyncssh.generate_private_key('ssh-ed25519')", "Ed25519", "keys"), ("a.py", "import coincurve\nk = coincurve.PrivateKey()", "secp256k1", "signature"),
+    ("a.sh", "wg genkey > private.key", "X25519", "secrecy"), ("a.sh", "age-keygen -o key.txt", "X25519", "secrecy"), ("a.sh", "certbot certonly --key-type ecdsa -d example.com", "ECDSA", "keys"), ("a.sh", "cosign generate-key-pair", "ECDSA", "signature"),
+    ("wg0.conf", "[Interface]\nAddress = 10.0.0.1/24\nPrivateKey = aGVsbG8=", "X25519", "secrecy"), ("sshd_config", "HostKey /etc/ssh/ssh_host_rsa_key", "RSA", "keys"),
+    ("main.tf", '  ssl_policy = "ELBSecurityPolicy-TLS13-1-2-2021-06"', "ELBSecurityPolicy-TLS13-1-2-2021-06", "secrecy")])
+def test_email_vpn_and_file_encryption_tools(tmp_path, name, code, algorithm, job): assert found(put(tmp_path, name, code)) == [(algorithm, job)]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.sh", "gpg --symmetric --cipher-algo AES256 backup.tar"), ("a.sh", "gpg --batch --import key.asc"), ("a.sh", "gpg --dearmor -o /usr/share/keyrings/docker.gpg"), ("a.ts", "https.createServer({ ecdhCurve: 'auto' })"), ("a.ts", "tls.createServer({ ecdhCurve: 'X25519MLKEM768' })"),
+    ("a.py", "gpg.encrypt(data)"), ("a.conf", "[Interface]\nname = eth0"), ("main.tf", '  ssl_policy = "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09"'), ("a.ts", "sodium.crypto_secretbox_easy(m, n, k)"), ("a.sh", "wg show")])
+def test_similar_commands_that_use_no_public_key(tmp_path, name, code): assert [u for u in found(put(tmp_path, name, code)) if u[1] != "done"] == []
+
+
+def test_a_wireguard_key_is_never_printed(tmp_path):
+    assert all("aGVsbG8" not in u.code for u in put(tmp_path, "wg0.conf", "[Interface]\nPrivateKey = aGVsbG8=\n")["uses"])
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.ts", "const signature = crypto.createHmac('sha256', k).update(b).digest('hex');\nif (signature.length !== 64) throw new Error('bad');"), ("a.py", "sig = hmac.new(k, body, 'sha256').hexdigest()\nif len(sig) != 64: raise ValueError"),
+    ("a.go", "sig := hmac.New(sha256.New, key).Sum(nil)\nif len(sig) != 64 {")])
+def test_the_length_of_an_hmac_is_not_a_signature_length(tmp_path, name, code): assert put(tmp_path, name, code)["breaks"] == []
+
+
+@pytest.mark.parametrize("name, code, has", [
+    ("a.ts", "if (signature.length !== 64) throw 1;\nconst mac = crypto.createHmac('sha256', k);", 64), ("a.py", "sig, msg = data[:64], data[64:]", 64), ("a.go", "sig := msg[:64]", 64), ("a.ts", "const sig = data.slice(0, 64);", 64), ("a.ts", "const signature = data.subarray(0, 64);", 64),
+    ("a.ts", "http.createServer({ maxHeaderSize: 4096 }, app);", 4096), ("a.go", "srv := &http.Server{MaxHeaderBytes: 4096}", 4096)])
+def test_signatures_cut_from_a_message_and_header_limits_in_code(tmp_path, name, code, has): assert [b.has for b in put(tmp_path, name, code)["breaks"]] == [has]
+
+
+@pytest.mark.parametrize("name, code", [("a.go", "srv := &http.Server{MaxHeaderBytes: 1 << 20}"), ("a.go", "MaxHeaderBytes: 16 * 1024,"), ("a.ts", "http.createServer({ maxHeaderSize: 16384 })"), ("a.ts", "const assigned = data.slice(0, 64)"), ("a.py", "design = data[:64]")])
+def test_roomy_limits_and_other_words_are_left_alone(tmp_path, name, code): assert put(tmp_path, name, code)["breaks"] == []

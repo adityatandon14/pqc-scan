@@ -97,7 +97,7 @@ def uses(lines: list[str], lang: str, path: str, test: bool) -> list[Use]:
                     opens, whole = list_around(lines, n)
                     if SWITCHED_OFF.search(opens) or ("tls.C" in m[0] or "tls.X" in m[0] or "kx_group" in m[0] or "NamedGroup" in m[0]) and "MLKEM" in whole: continue      # turned off, or already paired with ML-KEM
                 name = rule.algorithm.replace("$1", m.group(1).strip() if m.groups() else "")
-                if lang in ("shell", "config", "go", "csharp", "rust", "java"): name = rules.SPELLING.get(name, name)
+                if lang in ("shell", "config", "go", "csharp", "rust", "java", "python"): name = rules.SPELLING.get(name, name)
                 if rule.job == rules.SECRECY and re.search(r"mlkem|ml-kem|sntrup", name, re.I):
                     continue                                            # a hybrid list: the DONE rule reports it
                 if (name, rule.job) not in seen:
@@ -160,6 +160,7 @@ def looked_up_by(text: str) -> list[tuple[int, int]]:
 
 def breaks(lines: list[str], lang: str, path: str, test: bool) -> list[Break]:
     out, keyed = [], looked_up_by("\n".join(lines)) if lang == "sql" else []
+    macs = {m[1].lower() for line in lines if "hmac" in line.lower() and "sig" in line.lower() for m in re.finditer(r"\b(\w*sig(?:nature)?\w*)\s*(?::\s*\w+\s*)?:?=(?!=)[^=].*hmac", line, re.I)}      # const signature = createHmac(...): its length won't change
     def add(n, what, has, needs): out.append(Break(path, n, what, has, needs, lines[n - 1].strip()[:160], test))
     def column(n, kind, name, has, raw, rest, what="column too small"):
         needs = sizes.need(kind, raw)
@@ -175,10 +176,14 @@ def breaks(lines: list[str], lang: str, path: str, test: bool) -> list[Break]:
                     if m.start() > own: continue
                     rest = line[m.end():].split(",")[0] if lang == "sql" else call      # in SQL, "primary key" may belong to another column
                     column(n, kind, m[1], int(m[m.lastindex]), bool(rules.RAW.search(m[0])), rest, what)
-        if lang in rules.LENGTH_CHECKS and (m := re.search(rules.LENGTH_CHECKS[lang], line, re.I) or re.search(rules.REVERSED_CHECKS[lang], line, re.I)) and not rules.NOT_SIG.search(m[0]):
+        if lang in rules.LENGTH_CHECKS and (m := re.search(rules.LENGTH_CHECKS[lang], line, re.I) or re.search(rules.REVERSED_CHECKS[lang], line, re.I)) and not rules.NOT_SIG.search(m[0]) and not macs & set(re.findall(r"\w+", m[0].lower())):
             add(n, "code expects the old signature length", int(m[1]) if m[1].isdigit() else 64, sizes.ML_DSA_65["signature"])
         elif lang in rules.HALVES and re.search(rules.HALVES[lang], line, re.I):
             add(n, "code splits an old signature into two halves", 64, sizes.ML_DSA_65["signature"])
+        elif lang in rules.CUT_OUT and (m := re.search(rules.CUT_OUT[lang], line)) and not rules.NOT_SIG.search(m[1]):
+            add(n, "code expects the old signature length", int(m[2]), sizes.ML_DSA_65["signature"])
+        if lang in rules.HEADER_LIMITS_IN_CODE and (m := re.search(rules.HEADER_LIMITS_IN_CODE[lang], line)) and int(m[1]) < sizes.need("token"):
+            add(n, "request header limit is smaller than one signed token", int(m[1]), sizes.need("token"))
         if lang in rules.BUFFERS and (m := re.search(rules.BUFFERS[lang], line)) and 32 < int(m[m.lastindex]) < sizes.ML_DSA_65["signature"] and not rules.NOT_SIG.search(m[0]):
             add(n, "signature buffer too small", int(m[m.lastindex]), sizes.ML_DSA_65["signature"])
         if lang in ("python", "js", "java", "go") and rules.COOKIE.search(line):

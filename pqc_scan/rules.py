@@ -194,6 +194,21 @@ RULES = [
     r("python", r"(?<!class )\bRSAP(?:ublic|rivate)Numbers\(", "RSA", KEYS, needs="RSAP"), r("python", r"(?<!class )\bEllipticCurveP(?:ublic|rivate)Numbers\(|\bEllipticCurvePublicKey\.from_encoded_point\(", "elliptic curve", KEYS, needs="EllipticCurveP"),
     r("python", r"(?<!class )\bDSAP(?:ublic|rivate)Numbers\(", "DSA", SIGNATURE, needs="DSAP"), r("python", r"(?<!class )\bDHP(?:ublic|rivate)Numbers\(", "Diffie-Hellman", SECRECY, needs="DHP"),
     r("python", r"(?<![\w.])rsa\.P(?:ublic|rivate)Key(?:\.load_pkcs1\w*)?\(", "RSA", KEYS, needs="import rsa\n"),
+    # OpenPGP: encrypted email, backups and signed releases
+    r("js", r"\bencryptionKeys\s*[:,}]|\bopenpgp\.(?:encrypt|decrypt)SessionKeys?\(", "OpenPGP", SECRECY, needs="openpgp"), r("js", r"\bopenpgp\.generateKey\(", "OpenPGP", KEYS), r("js", r"\bopenpgp\.(?:sign|verify)\(", "OpenPGP", SIGNATURE),
+    r("go", r"\bopenpgp\.Encrypt(?:Text|Split)?\(", "OpenPGP", SECRECY), r("go", r"\bopenpgp\.NewEntity\(", "OpenPGP", KEYS), r("go", r"\bopenpgp\.(?:(?:Armored)?DetachSign(?:Text)?|Sign|Check(?:Armored)?DetachedSignature)\(", "OpenPGP", SIGNATURE),
+    r("python", r"\bgpg\.encrypt(?:_file)?\((?!.*\bsymmetric\s*=\s*(?!False))", "OpenPGP", SECRECY, needs="gnupg"), r("python", r"\bgpg\.gen_key\(", "OpenPGP", KEYS, needs="gnupg"), r("python", r"\bgpg\.(?:sign|verify)(?:_file|_data)?\(", "OpenPGP", SIGNATURE, needs="gnupg"),
+    r("shell config", r"\bgpg2?\s(?!.*(?:--symmetric|\s-c)\b)[^|;&]*?\s?(?:--encrypt|--recipient|-[a-z]*e[a-z]*\s+-r|-r)\b", "OpenPGP", SECRECY, needs="gpg"), r("shell config", r"\bgpg2?\s[^|;&]*?--(?:quick-|full-)?gen(?:erate)?-key\b", "OpenPGP", KEYS, needs="gpg"),
+    r("shell config", r"\bgpg2?\s[^|;&]*?--(?:detach-sign|clear-?sign|sign)\b", "OpenPGP", SIGNATURE, needs="gpg"),
+    # libsodium by its C names, age, WireGuard, and others
+    r("python js java go", r"\bcrypto_(?:box_(?:seal|easy|open|keypair|detached|beforenm)|kx_(?:keypair|client|server))\w*\(", "X25519", SECRECY, needs="crypto_"), r("python js java go", r"\bcrypto_sign(?:_(?:detached|verify_detached|keypair|seed_keypair|open))?\(", "Ed25519", SIGNATURE, needs="crypto_sign"),
+    r("go", r"\bage\.(?:GenerateX25519Identity|ParseX25519\w+)\(|\bwgtypes\.(?:GeneratePrivateKey|ParseKey)\(", "X25519", SECRECY), r("shell config", r"(?:^|[\s(`;|&])(?:wg\s+genkey|age-keygen)\b(?!\s+-y)", "X25519", SECRECY),
+    r("config", r"^\s*(\[Interface\])", "X25519", SECRECY, needs=re.compile(r"(?m)^\s*PrivateKey\s*=\s*\S")),
+    r("js", r"\bnew JSEncrypt\(", "RSA", SECRECY), r("js", r"\bgenerateVAPIDKeys\(\)", "ECDSA", SIGNATURE), r("js", r"\b(?:ecdhCurve\s*:|DEFAULT_ECDH_CURVE\s*=)\s*['\"](?!auto['\"])([^'\"]+)['\"]", "$1", SECRECY),
+    r("go", r"\bx509\.Marshal(?:PKCS1)P(?:rivate|ublic)Key\(", "RSA", KEYS), r("go", r"\bx509\.MarshalECPrivateKey\(", "elliptic curve", KEYS), r("go", r"\bsecp256k1\.(?:GeneratePrivateKey|PrivKeyFromBytes|ParsePubKey)\(", "secp256k1", SIGNATURE),
+    r("python", r"\bcoincurve\.P(?:rivate|ublic)Key(?:\.from_\w+)?\(", "secp256k1", SIGNATURE), r("python", r"\basyncssh\.generate_private_key\(\s*['\"](?:sk-)?(?:ssh-)?(rsa|ed25519|ecdsa)\b", "$1", KEYS),
+    r("shell config", r"\bcertbot\b.*\s--key-type[\s=]+(rsa|ecdsa)\b", "$1", KEYS), r("shell config", r"\bcosign\s+generate-key-pair\b(?!.*--kms)", "ECDSA", SIGNATURE), r("config", r"^\s*HostKey\s+\S*_(rsa|dsa|ecdsa|ed25519)_key\b", "$1", KEYS),
+    r("config json python js", r"\b(ELBSecurityPolicy-(?![\w-]*PQ)[\w-]+)", "$1", SECRECY),
     # Already quantum-safe
     r("python java js go csharp rust config shell", r"\b(ML-KEM-?\d*|MLKEM\d+|X25519MLKEM768|mlkem768x25519\S*|sntrup761x25519\S*)\b", "$1", DONE, re.I),
     r("python java js go csharp rust config shell", r"\b(ML-DSA-?\d*|MLDSA\d+|SLH-DSA[-\w]*)\b", "$1", DONE, re.I),
@@ -271,6 +286,10 @@ REVERSED_CHECKS["csharp"] = REVERSED_CHECKS["java"]
 # r, s = sig[:32], sig[32:64]: takes an old signature apart into its two halves
 _SIG = r"\b(?:\w+\.)*(?:\w*signature|\w*_sig|sig)(?:_?bytes)?"
 HALVES = {"rust": _SIG + r"(?:\[\s*32\s*\.\.|\.split_at\(\s*32\s*\))", "python": _SIG + r"\[\s*32\s*:", "go": _SIG + r"\[\s*32\s*:", "js": _SIG + r"\.(?:slice|subarray|substring)\(\s*32\b"}
+# sig, msg = data[:64], data[64:]: takes an old signature off the front of a message
+_TAKEN = r"(?<![\w.])((?:\w*signature|\w*_sig|sig)(?:_?bytes)?)\b\s*(?:,\s*\w+\s*)*"
+CUT_OUT = {"python": _TAKEN + r"=\s*[\w.]+\[\s*(?:0\s*)?:\s*(64)\s*\]", "go": _TAKEN + r":?=\s*[\w.]+\[\s*(?:0\s*)?:\s*(64)\s*\]", "js": _TAKEN + r"=\s*[\w.]+\.(?:slice|subarray)\(\s*0\s*,\s*(64)\s*\)"}
 BUFFERS = {"rust": r"\b(\w*sig(?:nature)?)\s*(?::\s*&?(?:mut\s+)?\[u8;|=\s*\[0(?:u8)?;)\s*(\d+)\s*\]", "js": r"\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*=\s*(?:new\s+Uint8Array|Buffer\.alloc(?:Unsafe)?)\(\s*(\d+)\s*\)", "go": r"\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*(?:\s|:?=)\s*\[(\d+)\]byte|\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*:?=\s*make\(\[\]byte,\s*(\d+)\)", "java": r"\bbyte\s*\[\]\s*(\w*(?:[sS]ig|[sS]ignature)\w*)\s*=\s*new\s+byte\s*\[\s*(\d+)\s*\]"}
 HEADER_LIMITS = [r"\blarge_client_header_buffers\s+\d+\s+(\d+)([km]?)", r"max-http-(?:request-)?header-size\s*[:=]\s*['\"]?(\d+)\s*([km]?)", r"^\s*LimitRequestFieldSize\s+(\d+)()", r"maxHttpHeaderSize\s*=\s*\"(\d+)([km]?)\""]
+HEADER_LIMITS_IN_CODE = {"js": r"\bmaxHeaderSize\s*:\s*(\d+)\b(?!\s*[*<])", "go": r"\bMaxHeaderBytes\s*[:=]\s*(\d+)\b(?!\s*[*<])"}
 COOKIE = re.compile(r"(?:set_cookie|setCookie|res\.cookie|cookies\(?\)?\.set)\(.*\b(?:\w*jwt\w*|(?:access|id|auth|session)_?token)\b", re.I)
