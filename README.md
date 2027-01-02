@@ -94,4 +94,4 @@ There's no such check for Java, JavaScript or the size list. Those have unit tes
 
 [CBOMkit](https://github.com/cbomkit/cbomkit), started by IBM, parses Java, Python and Go properly instead of matching text. It's the better choice if you only need an inventory. pqc-scan is for planning the change: what to do first, and what will stop working.
 
-Built with Claude Code, which also did the 100-finding read. MIT licence.
+MIT licence.
