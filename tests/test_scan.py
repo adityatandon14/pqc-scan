@@ -479,3 +479,39 @@ def test_length_rules_in_sql_and_go_tags(tmp_path, name, code, has): assert [b.h
 def test_says_which_languages_it_could_not_read(tmp_path):
     (tmp_path / "P.cs").write_text("var k = RSA.Create(2048);"); (tmp_path / "m.rs").write_text("fn main() {}"); (tmp_path / "n.rs").write_text("")
     text = report.text(scan(tmp_path)); assert "0 uses" in text and "can't read these languages yet: Rust (2 files), C# (1 file)" in text
+
+
+ED25519 = "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g\n-----END PRIVATE KEY-----"      # the published example in RFC 8032
+
+
+@pytest.mark.parametrize("name, code", [
+    ("sites-enabled/default", "ssl_ecdh_curve X25519;"), ("nginx.conf.template", "ssl_ecdh_curve X25519;"), ("nginx.conf.j2", "ssl_ecdh_curve X25519;"), ("haproxy.cfg", "bind *:443 ssl crt x.pem curves X25519:P-256"),
+    ("prod.tfvars", 'key_algorithm = "RSA_2048"'), ("Makefile", "cert:\n\topenssl genrsa -out k.pem 2048"), ("Jenkinsfile", "sh 'openssl genrsa -out k.pem 2048'"), ("bin/make-key", "#!/usr/bin/env bash\nopenssl genrsa -out k.pem"),
+    ("bin/sign", "#!/usr/bin/env python3\nk = rsa.generate_private_key(65537, 2048)"), ("app.jsonc", '{"alg": "RS256"}'), ("Caddyfile", "tls {\n  curves x25519 secp256r1\n}"), ("envoy.yaml", "ecdh_curves: [X25519, P-256]"),
+    ("k.p8", ED25519), ("k.pub", "ssh-rsa AAAAB3NzaC1yc2EAAAADAQAB me@host"), ("authorized_keys", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5 me@host"), ("dh.pem", "-----BEGIN DH PARAMETERS-----\nMIIB"), ("a.csr", "-----BEGIN CERTIFICATE REQUEST-----\nMIIB"),
+    ("a.py", "jwt.encode(p, k, algorithm=ALGORITHMS.RS256)"), ("a.py", "JsonWebKey.generate_key('RSA', 2048)"), ("a.py", "key.generate_key(crypto.TYPE_RSA, 2048)"), ("a.go", 'import "crypto/ecdh"\ns, err := priv.ECDH(pub)')])
+def test_files_and_libraries_that_used_to_give_nothing(tmp_path, name, code):
+    result = put(tmp_path, name, code); assert result["files"] == 1 and len(found(result)) == 1
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.py", f'K = """{ED25519}"""'), ("c.json", json.dumps({"key": ED25519})), ("d.yaml", "tls:\n  key: |\n" + "".join(f"    {x}\n" for x in ED25519.split("\n"))), ("x.env", "K=" + json.dumps(ED25519)),
+    ("A.java", "String k = " + "\n  + ".join(f'"{x}\\n"' for x in ED25519.split("\n")) + ";"), ("b.ts", f"const k = `{ED25519}`"), ("g.go", f"var k = `{ED25519}`")])
+def test_private_keys_pasted_into_code_or_settings(tmp_path, name, code): assert found(put(tmp_path, name, code)) == [("Ed25519", "signature")]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.go", 'if strings.HasPrefix(s, "-----BEGIN PRIVATE KEY-----") { return }'), ("a.py", 'x = "-----BEGIN RSA PRIVATE KEY-----\\n" + b64 + "\\n-----END RSA PRIVATE KEY-----"'),
+    ("a.yaml", "key: |\n  -----BEGIN PRIVATE KEY-----\n  <your key here>\n  -----END PRIVATE KEY-----"), ("bin/data", "openssl genrsa"), ("a.ts", 'pem.replace("-----BEGIN PRIVATE KEY-----", "").replace("-----END PRIVATE KEY-----", "")')])
+def test_code_that_only_mentions_a_key_is_left_alone(tmp_path, name, code): assert found(put(tmp_path, name, code)) == []
+
+
+def test_notebooks_are_read_without_their_text_and_output(tmp_path):
+    book = {"cells": [{"cell_type": "markdown", "metadata": {}, "source": ["`rsa.generate_private_key(` makes a key"]},
+                      {"cell_type": "code", "execution_count": 1, "metadata": {}, "outputs": [{"output_type": "stream", "text": ["rsa.generate_private_key(\n"]}], "source": ["# a key\n", "k = rsa.generate_private_key(65537, 2048)"]}]}
+    text = json.dumps(book, indent=1); result = put(tmp_path, "n.ipynb", text)
+    assert [u.line for u in result["uses"]] == [next(n for n, x in enumerate(text.split("\n"), 1) if "k = rsa" in x)]
+    assert put(tmp_path, "n.ipynb", json.dumps(book))["unread"] == ["n.ipynb"]      # all on one line: say so
+
+
+def test_changing_a_column_in_alembic(tmp_path): assert [b.has for b in put(tmp_path, "m.py", "op.alter_column('t', 'signature', existing_type=sa.Text(), type_=sa.String(128))")["breaks"]] == [128]

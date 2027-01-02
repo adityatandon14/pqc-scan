@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import os
 import re
 from collections import Counter
@@ -100,18 +101,24 @@ def uses(lines: list[str], lang: str, path: str, test: bool) -> list[Use]:
     return out
 
 
-def key_files(lines: list[str], path: str, test: bool) -> list[Use]:
-    """Keys that don't say what they are on their first line. The algorithm is a number near the start of the contents."""
+def key_files(lines: list[str], path: str, test: bool, pasted: bool = False) -> list[Use]:
+    """Keys that don't say what they are on their first line. The algorithm is a number near the start of the contents.
+    `pasted` is for keys inside code or settings, where quotes and "\\n" come between the lines."""
     out, text = [], "\n".join(lines)
-    for m in rules.KEY_FILE.finditer(text):
-        try: start = base64.b64decode(re.sub(r"\s", "", m[1])[:80] + "==")
+    for m in rules.PASTED_KEY.finditer(text) if pasted else ():
+        out.append(Use(path, text.count("\n", 0, m.start()) + 1, rules.SPELLING.get(m["kind"], m["kind"]), rules.KEYS, m[0].split("\n")[0][:160], test))
+    for m in (rules.KEY_IN_CODE if pasted else rules.KEY_FILE).finditer(text):
+        body = re.sub(r"\\[nr]|[\"'`]\s*\+\s*[\"'`]|[\s\"',`]", "", m[1]) if pasted else re.sub(r"\s", "", m[1])
+        if pasted and len(body) < 40: continue      # only the first line of a key, to check what a file holds
+        try: start = base64.b64decode(body[:80] + "==")
         except ValueError: start = b""
         if "OPENSSH" in m[0]:
-            try: start = base64.b64decode(re.sub(r"\s", "", m[1])[:400])
+            try: start = base64.b64decode(body[:400])
             except ValueError: start = b""
             name, job = next((v for k, v in rules.SSH_TYPES.items() if k in start), ("SSH key, type not readable", rules.KEYS))
         else: name, job = next((v for k, v in rules.KEY_TYPES.items() if bytes([6, len(k) // 2]) + bytes.fromhex(k) in start), ("private key, type not readable", rules.KEYS))
-        out.append(Use(path, text.count("\n", 0, m.start()) + 1, name, job, m[0].split("\n")[0], test))
+        if pasted and "not readable" in name and "ENCRYPTED" not in m[0]: continue      # made-up text in a test or a guide
+        out.append(Use(path, text.count("\n", 0, m.start()) + 1, name, job, m[0].split("\n")[0][:160], test))
     return out
 
 
@@ -170,11 +177,36 @@ def is_test(path: str) -> bool:
     return bool(TESTS.search(re.sub(r"(^|/)src/main/(?:java|kotlin|scala)/(?:.*/)?", r"\1src/main/", path)))
 
 
+COPIES = re.compile(r"\.(?:template|tmpl|tpl|j2|jinja2?|erb|in|dist|example|sample)$", re.I)      # nginx.conf.template is read like nginx.conf
+SERVER_FOLDERS = re.compile(r"(?:^|/)(?:sites-(?:enabled|available)|sshd?_config\.d)/[^/.]+$")      # nginx and Apache keep these without a file ending
+SHEBANG = re.compile(r"#!.*\b(?:(?P<shell>(?:ba|z|da|k)?sh)|(?P<python>python)[\d.]*|(?P<js>node))\b")
+
+
 def language(name: str) -> str | None:
-    if re.fullmatch(r"(?:[\w.-]+)?\.env(?:\.[\w.-]+)?|sshd?_config", name): return "config"
-    if re.fullmatch(r"(?:Dockerfile|Containerfile)(?:\.[\w.-]+)?", name): return "shell"
-    if re.fullmatch(r"id_(?:rsa|dsa|ecdsa|ed25519)|ssh_host_\w+_key", name): return "pem"
-    return rules.LANGUAGE.get(Path(name).suffix.lower())
+    if re.fullmatch(r"(?:[\w.-]+)?\.env(?:\.[\w.-]+)?|sshd?_config|\.htaccess|Caddyfile", name): return "config"
+    if re.fullmatch(r"(?:Dockerfile|Containerfile|GNUmakefile|[Mm]akefile|Jenkinsfile)(?:\.[\w.-]+)?", name): return "shell"
+    if re.fullmatch(r"id_(?:rsa|dsa|ecdsa|ed25519)|ssh_host_\w+_key|authorized_keys", name): return "pem"
+    return rules.LANGUAGE.get(Path(name).suffix.lower()) or (language(COPIES.sub("", name)) if COPIES.search(name) else None)
+
+
+def language_inside(path: Path) -> str | None:
+    """Scripts often have no file ending. Their first line says what runs them."""
+    try:
+        with open(path, "rb") as f: first = f.read(2) == b"#!" and "#!" + f.readline(200).decode("utf-8", "ignore")
+    except OSError: return None
+    return m.lastgroup if first and (m := SHEBANG.match(first)) else None
+
+
+def notebook(text: str) -> str | None:
+    """The code in a Jupyter notebook, on the line numbers of the file itself. Text cells and saved output are left blank.
+    None if it isn't written the usual way, one line of code per line."""
+    out, code, source = [], False, False
+    for line in text.split("\n"):
+        if m := re.match(r'\s*"cell_type":\s*"(\w+)"', line): code = m[1] == "code"
+        inside = source and re.fullmatch(r'\s*("(?:\\.|[^"\\])*"),?\s*', line)
+        out.append(json.loads(inside[1], strict=False).rstrip("\n").replace("\n", " ") if inside and code else "")
+        source = bool(re.match(r'\s*"source":\s*\[\s*$', line) or inside)
+    return None if not any(out) and re.search(r'"cell_type":\s*"code"', text) and not re.search(r'"source":\s*\[\s*\]', text) else "\n".join(out)
 
 
 def read(path: Path) -> str:
@@ -187,15 +219,18 @@ def scan(root: str | Path) -> dict:
     if not root.exists(): raise FileNotFoundError(root)
     paths = [root] if root.is_file() else [Path(d, f) for d, dirs, names in os.walk(root) for f in sorted(names) if not (dirs.__setitem__(slice(None), sorted(x for x in dirs if x not in SKIP)))]
     for p in paths:
-        lang = language(p.name)
+        rel = p.name if root.is_file() else p.relative_to(root).as_posix()
+        lang = language(p.name) or ("config" if SERVER_FOLDERS.search(rel) else language_inside(p) if "." not in p.name and p.is_file() and not p.is_symlink() else None)
         if not lang and (other := rules.UNSUPPORTED.get(p.suffix.lower())) and not p.is_symlink(): unsupported[other] += 1
         if not lang or p.is_symlink() or ".min." in p.name or re.search(r"(?:^|[._-])(?:messages|i18n|locale)", p.name): continue
-        rel = p.name if root.is_file() else p.relative_to(root).as_posix(); test = is_test(rel)
-        try: content = None if p.stat().st_size > MAX_BYTES else read(p)
-        except OSError: content = None
+        test = is_test(rel)
+        try:
+            content = None if p.stat().st_size > MAX_BYTES else read(p)
+            if content and p.suffix.lower() == ".ipynb": content = notebook(content)
+        except (OSError, ValueError): content = None
         if content is None: unread.append(rel); continue
         files += 1; lines = strip_comments(content, lang)
-        if lang == "pem": found += key_files(lines, rel, test)
+        if lang == "pem" or " KEY-----" in content: found += key_files(lines, rel, test, pasted=lang != "pem")
         found += uses(lines, lang, rel, test); broken += breaks(lines, lang, rel, test)
     return {"root": str(root), "files": files, "uses": found, "breaks": broken, "unread": unread, "unsupported": dict(unsupported.most_common())}
 

@@ -10,9 +10,10 @@ import re
 from dataclasses import dataclass
 
 SECRECY, SIGNATURE, KEYS, DONE = "secrecy", "signature", "keys", "done"
-CODE = {".py": "python", ".java": "java", ".kt": "java", ".scala": "java", ".js": "js", ".mjs": "js", ".cjs": "js", ".jsx": "js", ".ts": "js", ".mts": "js", ".tsx": "js", ".go": "go"}
-CONFIG = {".conf": "config", ".cnf": "config", ".yml": "config", ".yaml": "config", ".tf": "config", ".properties": "config", ".toml": "config", ".ini": "config", ".xml": "config"}
-OTHER = {".sql": "sql", ".prisma": "prisma", ".json": "json", ".pem": "pem", ".crt": "pem", ".key": "pem", ".cer": "pem", ".sh": "shell", ".bash": "shell", ".zsh": "shell", ".dockerfile": "shell"}
+CODE = {".py": "python", ".ipynb": "python", ".java": "java", ".kt": "java", ".scala": "java", ".js": "js", ".mjs": "js", ".cjs": "js", ".jsx": "js", ".ts": "js", ".mts": "js", ".tsx": "js", ".go": "go"}
+CONFIG = {".conf": "config", ".cnf": "config", ".yml": "config", ".yaml": "config", ".tf": "config", ".properties": "config", ".toml": "config", ".ini": "config", ".xml": "config",
+          ".cfg": "config", ".nginx": "config", ".vhost": "config", ".hcl": "config", ".tfvars": "config", ".tpl": "config"}
+OTHER = {".sql": "sql", ".prisma": "prisma", ".json": "json", ".jsonc": "json", ".json5": "json", ".mk": "shell", ".p8": "pem", ".csr": "pem", ".pub": "pem", ".pem": "pem", ".crt": "pem", ".key": "pem", ".cer": "pem", ".sh": "shell", ".bash": "shell", ".zsh": "shell", ".dockerfile": "shell"}
 # Code it can't read yet. The report says so, because "0 uses" would look like good news.
 UNSUPPORTED = {".cs": "C#", ".rs": "Rust", ".rb": "Ruby", ".php": "PHP", ".swift": "Swift", ".m": "Objective-C", ".c": "C or C++", ".cc": "C or C++", ".cpp": "C or C++", ".cxx": "C or C++", ".h": "C or C++", ".hpp": "C or C++",
                ".ex": "Elixir", ".exs": "Elixir", ".erl": "Erlang", ".dart": "Dart", ".vue": "Vue", ".svelte": "Svelte", ".ps1": "PowerShell", ".vb": "Visual Basic", ".pl": "Perl", ".groovy": "Groovy"}
@@ -54,6 +55,8 @@ RULES = [
     # SSH spells its key exchange out in plain text, which also catches hand-written Diffie-Hellman
     r("python java js go config", r"['\"\s,](diffie-hellman-group[\w-]+|ecdh-sha2-nistp\d+|curve25519-sha256(?:@libssh\.org)?)['\"\s,]", "$1", SECRECY),
     r("python", r"(?<![\w.])rsa\.encrypt\(|(?<![\w.])rsa\.decrypt\(", "RSA", SECRECY, needs="import rsa\n"), r("python", r"(?<![\w.])rsa\.(?:sign|verify)\(", "RSA", SIGNATURE, needs="import rsa\n"),
+    r("python", r"\bALGORITHMS\.(RS256|RS384|RS512|ES256|ES384|ES512)\b", "$1 token", SIGNATURE), r("python", r"\bALGORITHMS\.(RSA_OAEP(?:_256)?|RSA1_5|ECDH_ES\w*)\b", "$1", SECRECY),      # python-jose
+    r("python", r"\bcrypto\.TYPE_(RSA|DSA)\b", "$1", KEYS), r("python", r"\b(?:JsonWebKey|JWK)\.generate(?:_key)?\((?:kty\s*=\s*)?['\"](RSA|EC|OKP)['\"]", "$1", KEYS),      # pyOpenSSL, Authlib, jwcrypto
     r("python", r"\beddsa\.new\(", "EdDSA", SIGNATURE), r("python", r"\bECC\.import_key\(", "elliptic curve", KEYS),
     # Java and Kotlin
     r("java", r"\bKeyAgreement\.getInstance\(\s*\"([^\"]+)\"", "$1", SECRECY),
@@ -82,6 +85,7 @@ RULES = [
     r("go", r"\brsa\.(?:SignPKCS1v15|SignPSS|VerifyPKCS1v15|VerifyPSS)\(", "RSA", SIGNATURE), r("go", r"\brsa\.GenerateKey\(", "RSA", KEYS),
     r("go", r"\becdsa\.(?:Sign|SignASN1|Verify|VerifyASN1|GenerateKey)\(", "ECDSA", SIGNATURE), r("go", r"\bed25519\.(?:Sign|Verify|GenerateKey)\(", "Ed25519", SIGNATURE),
     r("go", r"\becdh\.(?:P256|P384|P521|X25519)\(|\bcurve25519\.(?:X25519|ScalarMult|ScalarBaseMult)\(", "ECDH", SECRECY),
+    r("go", r"\.ECDH\(", "ECDH", SECRECY, needs="ecdh"),
     r("go", r"\bx509\.SHA\d+With(RSA)(?:PSS)?\b", "$1", SIGNATURE), r("go", r"\bx509\.(ECDSA)WithSHA\d+\b", "$1", SIGNATURE), r("go", r"\bx509\.Pure(Ed25519)\b", "$1", SIGNATURE),
     r("go", r"\bbox\.(?:Seal|Open|SealAnonymous|OpenAnonymous|GenerateKey|Precompute)\(", "X25519", SECRECY, needs="nacl/box"),
     # Encrypted tokens (JWE)
@@ -102,6 +106,8 @@ RULES = [
     # Servers and infrastructure
     r("config", r"\bssl_ecdh_curve\s+([^;]+);", "$1", SECRECY), r("config", r"^\s*KexAlgorithms[\s=]+\"?([^\s\"-][^\s\"]*)", "$1", SECRECY, re.I),      # a list that starts with - takes algorithms away
     r("config", r"^\s*(?:HostKeyAlgorithms|PubkeyAccepted(?:Algorithms|KeyTypes)|CASignatureAlgorithms)[\s=]+\"?([^\s\"-][^\s\"]*)", "$1", SIGNATURE, re.I),
+    r("config", r"\b(?:ssl-default-bind-curves|curves)\s+((?:X25519|P-\d+|secp\w+|prime\w+)(?:[: ][\w-]*\d[\w-]*)*)", "$1", SECRECY, re.I), r("config", r"^\s*key_type\s+(rsa|p|ed)\d+\s*$", "$1", KEYS),      # HAProxy and Caddy
+    r("config", r"\b(?:ecdh_?[cC]urves|curvePreferences)\s*[:=]\s*(\[[^\]]+\])", "$1", SECRECY),      # Envoy and Traefik
     r("config", r"\bssl_ciphers\s+[^;]*(?<![!\w-])(ECDHE|DHE)\b", "$1", SECRECY),
     r("config", r"(?<![!\w-])(?:TLS_)?(ECDHE|DHE)[-_](?:RSA|ECDSA)[-_]", "$1", SECRECY),      # cipher lists for Apache, HAProxy, Java and others
     r("config", r"^\s*algorithm\s*:\s*['\"]?(RSA|ECDSA|Ed25519)['\"]?\s*$", "$1", KEYS),      # cert-manager and other YAML
@@ -109,7 +115,8 @@ RULES = [
     r("config", r"\balgorithm\s*=\s*\"((?:RSA|EC)_SIGN_\w+)\"", "$1", SIGNATURE), r("config", r"\balgorithm\s*=\s*\"(RSA_DECRYPT_\w+)\"", "$1", SECRECY),
     r("config", r"^\s*algorithm\s*=\s*\"(RSA|ECDSA|ED25519)\"", "$1", KEYS),
     r("config", r"\b(?:customer_master_key_spec|key_spec)\s*=\s*\"((?:RSA|ECC)_\w+)\"", "$1", KEYS),
-    r("pem", r"-----BEGIN (RSA|EC|DSA) PRIVATE KEY-----", "$1", KEYS), r("pem", r"-----BEGIN CERTIFICATE-----", "certificate", SIGNATURE),
+    r("pem", r"-----BEGIN (RSA|EC|DSA) PRIVATE KEY-----", "$1", KEYS), r("pem", r"-----BEGIN CERTIFICATE-----", "certificate", SIGNATURE), r("pem", r"-----BEGIN (?:NEW )?CERTIFICATE REQUEST-----", "certificate request", SIGNATURE),
+    r("pem", r"-----BEGIN DH PARAMETERS-----", "Diffie-Hellman", SECRECY), r("pem", r"^(?:[^#].*\s)?(ssh-rsa|ssh-dss|ssh-ed25519|ecdsa-sha2-nistp\d+) AAAA", "$1 public key", SIGNATURE),
     # JSON: only whole values, such as "alg": "RS256", and published keys (JWKS)
     r("json", r"\"(RS256|RS384|RS512|PS256|PS384|PS512|ES256|ES384|ES512|ES256K|EdDSA)\"(?!\s*:)", "$1 token", SIGNATURE),
     r("json", r"\"kty\"\s*:\s*\"(RSA|EC)\"", "$1", KEYS), r("json", r"\"crv\"\s*:\s*\"(Ed25519|Ed448)\"", "$1", SIGNATURE), r("json", r"\"crv\"\s*:\s*\"(X25519|X448)\"", "$1", SECRECY),
@@ -137,12 +144,14 @@ RULES = [
     r("python java js go config shell", r"\b(ML-DSA-?\d*|MLDSA\d+|SLH-DSA[-\w]*)\b", "$1", DONE, re.I),
 ]
 
-SPELLING = {"rsa": "RSA", "Rsa": "RSA", "Rsassa": "RSA", "ecdsa": "ECDSA", "Ecdsa": "ECDSA", "dsa": "DSA", "ed25519": "Ed25519", "ec": "elliptic curve", "EC": "elliptic curve", "Ecc": "elliptic curve"}      # one name for each, so the report counts them together
+SPELLING = {"rsa": "RSA", "Rsa": "RSA", "Rsassa": "RSA", "ecdsa": "ECDSA", "Ecdsa": "ECDSA", "dsa": "DSA", "ed25519": "Ed25519", "ec": "elliptic curve", "p": "elliptic curve", "ed": "Ed25519", "EC": "elliptic curve", "Ecc": "elliptic curve"}      # one name for each, so the report counts them together
 NAMES = {"signature": r"(?:\w*_)?(?:signature|sig)(?:_\w+)?|\w*[sS]ignature", "public key": r"(?:\w*_)?(?:public_?key|pub_?key)(?:_\w+)?|\w*[pP]ublicKey", "token": r"(?:\w*_)?(?:jwt|access_token|id_token|auth_token)|\w*(?:Jwt|AccessToken|IdToken|AuthToken)"}
 # Names that say the value is an HMAC or a hash. Quantum computers don't break those, so their columns can stay.
 NOT_PUBLIC_KEY = re.compile(r"hmac|webhook|e?mail_?signature|hash|digest|checksum|(?:token|code|cookie|session|url|request|challenge)_?signature", re.I)
 # A key file that only says "PRIVATE KEY" names its algorithm inside, as a number (an OID).
 KEY_FILE = re.compile(r"-----BEGIN (?:ENCRYPTED |OPENSSH )?(?:PRIVATE|PUBLIC) KEY-----([^-]*)")
+KEY_IN_CODE = re.compile(r"-----BEGIN (?:ENCRYPTED |OPENSSH )?(?:PRIVATE|PUBLIC) KEY-----((?:[A-Za-z0-9+/=]|\\[nr]|[\s\"',`])*)")
+PASTED_KEY = re.compile(r"-----BEGIN (?P<kind>RSA|EC|DSA) PRIVATE KEY-----(?:\\[nr]|[\s\"'+,`])*[A-Za-z0-9+/]{16}")
 SSH_TYPES = {b"ssh-rsa": ("RSA", KEYS), b"ecdsa-sha2-": ("ECDSA", KEYS), b"ssh-ed25519": ("Ed25519", KEYS), b"ssh-dss": ("DSA", KEYS)}      # OpenSSH writes the name out
 KEY_TYPES = {"2a864886f70d010101": ("RSA", KEYS), "2a8648ce3d0201": ("elliptic curve", KEYS), "2a8648ce380401": ("DSA", SIGNATURE), "2a864886f70d010301": ("Diffie-Hellman", SECRECY),
              "2b656e": ("X25519", SECRECY), "2b656f": ("X448", SECRECY), "2b6570": ("Ed25519", SIGNATURE), "2b6571": ("Ed448", SIGNATURE),
@@ -154,6 +163,7 @@ COLUMNS = [
     (("sql",), r"[\"`\[]?\b({name})\b[\"`\]]?\s+(?:(?:set\s+data\s+)?type\s+)?\[?(?:n?varchar2?|n?char|varbinary|binary|character varying)\]?\s*\(\s*(\d+)"),
     (("python",), r"\b({name})\b\s*(?::[^=]+)?=\s*(?:\w+\.)*(?:Column|mapped_column|CharField|BinaryField)\((?:(?!Column\().)*?(?:String|VARCHAR|LargeBinary|max_length\s*=|length\s*=)\s*\(?\s*(\d+)"),
     (("python",), r"\b(?:Column|mapped_column)\(\s*['\"]({name})['\"]\s*,(?:(?!Column\().)*?(?:String|VARCHAR|LargeBinary|Unicode)\(\s*(?:length\s*=\s*)?(\d+)"),
+    (("python",), r"\balter_column\(\s*(?:['\"]\w+['\"]\s*,\s*)?['\"]({name})['\"]\s*,.*?\btype_\s*=\s*(?:\w+\.)*(?:String|VARCHAR|LargeBinary|Unicode)\(\s*(?:length\s*=\s*)?(\d+)"),
     (("js",), r"\b({name})\b\s*:\s*\{[^{}]*\b(?:DataTypes|Sequelize)\.(?:STRING|CHAR)\(\s*(\d+)"),
     (("js",), r"\.(?:string|varchar|char|binary)\(\s*['\"]({name})['\"]\s*,\s*(\d+)"),
     (("go",), r"\b({name})\s+\*?(?:string|\[\]byte|sql\.NullString)\s+`[^`]*\bgorm:\"[^\"]*(?:size:|(?:char|binary)\()\s*(\d+)"),
