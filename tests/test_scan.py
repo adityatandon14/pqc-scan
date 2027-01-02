@@ -1232,3 +1232,17 @@ def test_other_keys_and_settings_are_left_alone(tmp_path, name, code): assert fo
 
 def test_a_java_token_check_with_a_key_from_a_certificate_counts_once(tmp_path):
     assert found(put(tmp_path, "A.java", "Algorithm a = Algorithm.RSA256((RSAPublicKey) jwk.getPublicKey(), null);")) == [("RSA256", "signature")]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.sql", "CREATE TABLE songs (time_signature VARCHAR(8), key_signature VARCHAR(16));"), ("models.py", "time_signature = models.CharField(max_length=8)"), ("a.sql", "CREATE TABLE users (forum_signature VARCHAR(255));"),
+    ("a.sql", "CREATE TABLE looks (signature_color VARCHAR(64), signature_style VARCHAR(64), email_signature_html VARCHAR(500));"), ("a.xml", '<column name="signature_type" type="varchar(64)"/>'), ("a.xml", '<column name="title" type="varchar(64)"/>'), ("a.xml", '<column name="signature" type="text"/>'),
+])
+def test_signatures_that_are_not_cryptographic_are_left_alone(tmp_path, name, code): assert put(tmp_path, name, code)["breaks"] == []
+
+
+@pytest.mark.parametrize("name, code, has", [
+    ("changelog.xml", '<column name="signature" type="varchar(256)"/>', 256), ("changelog.xml", '<modifyDataType tableName="t" columnName="public_key" newDataType="VARCHAR(512)"/>', 512), ("T.hbm.xml", '<property name="signature" type="string" length="512"/>', 512),
+    ("a.sql", "CREATE TABLE t (key_signature VARCHAR(128));", 128), ("a.sql", "CREATE TABLE t (public_key BINARY(32));", 32),
+])
+def test_columns_described_in_xml_and_short_ones_that_do_hold_a_key(tmp_path, name, code, has): assert [b.has for b in put(tmp_path, name, code)["breaks"]] == [has]

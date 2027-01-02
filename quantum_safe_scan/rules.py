@@ -352,9 +352,9 @@ GO_RENAMED = re.compile(r"(?m)^[ \t]*(?:import[ \t]+)?([A-Za-z]\w*)[ \t]+\"(?:cr
 SPELLING = {"rsa": "RSA", "Rsa": "RSA", "Rsassa": "RSA", "ecdsa": "ECDSA", "Ecdsa": "ECDSA", "dsa": "DSA", "ed25519": "Ed25519", "ED25519": "Ed25519", "ec": "elliptic curve", "p": "elliptic curve", "ed": "Ed25519", "EC": "elliptic curve", "Ecc": "elliptic curve", "Ec": "elliptic curve", "Ed": "Ed25519"}      # one name for each, so the report counts them together
 NAMES = {"signature": r"(?:\w*_)?(?:signature|sig)(?:_\w+)?|\w*[sS]ignature", "public key": r"(?:\w*_)?(?:public_?key|pub_?key)(?:_\w+)?|\w*[pP]ublicKey", "token": r"(?:\w*_)?(?:jwt|access_token|id_token|auth_token)|\w*(?:Jwt|AccessToken|IdToken|AuthToken)"}
 # Names that say the value is an HMAC or a hash. Quantum computers don't break those, so their columns can stay.
-NOT_PUBLIC_KEY = re.compile(r"hmac|webhook|(?:method|function|type|call)_?signature|designature|e?mail_?signature|hash|digest|checksum|(?:token|code|cookie|session|url|request|challenge)_?signature", re.I)
+NOT_PUBLIC_KEY = re.compile(r"hmac|webhook|forum_?signature|time_?signature|(?:method|function|type|call)_?signature|designature|e?mail_?signature|hash|digest|checksum|(?:token|code|cookie|session|url|request|challenge)_?signature", re.I)
 # Columns about a signature or a key: signature_status, signature_date, public_key_id. They don't hold one.
-DESCRIBES = re.compile(r"_(?:ids?|uuid|type|kind|status|state|method|mode|dates?|time|timestamp|at|by|on|name|url|uri|link|path|file|filename|image|img|version|alg|algo|algorithm|scheme|curve|fingerprint|thumbprint|format|encoding|label|title|position|location|page|reason|comment|notes?|size|length|len|count|number|provider|level|expiry|expires|ref|reference|role|ip)$", re.I)
+DESCRIBES = re.compile(r"_(?:ids?|uuid|type|kind|status|state|method|mode|dates?|time|timestamp|at|by|on|name|url|uri|link|path|file|filename|image|img|version|alg|algo|algorithm|scheme|curve|fingerprint|thumbprint|format|encoding|label|title|position|location|page|reason|comment|notes?|size|length|len|count|number|provider|level|expiry|expires|ref|reference|role|ip|colou?r|style|font|html|block|dish|scent)$", re.I)
 # A key file that only says "PRIVATE KEY" names its algorithm inside, as a number (an OID).
 KEY_FILE = re.compile(r"-----BEGIN (?:ENCRYPTED |OPENSSH )?(?:PRIVATE|PUBLIC) KEY-----([^-]*)")
 KEY_IN_CODE = re.compile(r"-----BEGIN (?:ENCRYPTED |OPENSSH )?(?:PRIVATE|PUBLIC) KEY-----((?:[A-Za-z0-9+/=]|\\[nr]|[\s\"',`])*)")
@@ -389,6 +389,11 @@ COLUMNS += [
 # Drizzle for SQLite, Exposed in Kotlin and ent in Go
 COLUMNS += [
     (("js",), r"\b({name})\b\s*:\s*text\([^(){}]*\{[^{}]*\blength\s*:\s*(\d+)"), (("java",), r"\bva[lr]\s+({name})\b[^=\n]*=\s*(?:varchar|char|binary)\(\s*\"\w+\"\s*,\s*(\d+)"), (("go",), r"\bfield\.(?:String|Bytes)\(\"({name})\"\)[^\n]*?\.MaxLen\((\d+)\)"),
+]
+# Liquibase and Hibernate describe columns in XML
+COLUMNS += [
+    (("config",), r"<(?:\w+:)?(?:column|modifyDataType)\b[^<>]*?\s(?:name|columnName)\s*=\s*[\"']({name})[\"'][^<>]*?\s(?:type|newDataType)\s*=\s*[\"'](?:java\.sql\.Types\.)?(?:n?varchar2?|n?char|varbinary|binary|raw)\s*\(\s*(\d+)"),
+    (("config",), r"<(?:\w+:)?property\b[^<>]*?\sname\s*=\s*[\"']({name})[\"'][^<>]*?\slength\s*=\s*[\"'](\d+)"),
 ]
 # Input checks that turn away anything longer: pydantic, zod and Mongoose
 INPUT_LIMITS = [

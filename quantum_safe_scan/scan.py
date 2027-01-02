@@ -189,6 +189,7 @@ def breaks(lines: list[str], lang: str, path: str, test: bool) -> list[Break]:
     def add(n, what, has, needs): out.append(Break(path, n, what, has, needs, lines[n - 1].strip()[:160], test))
     def column(n, kind, name, has, raw, rest, what="column too small"):
         needs = sizes.need(kind, raw)
+        if has < sizes.SMALLEST[kind]: return      # too short even for today's, so it holds something else: key_signature VARCHAR(16) in a music library
         if has < needs and not rules.NOT_PUBLIC_KEY.search(name) and not rules.DESCRIBES.search(name) and not (kind == "signature" and (re.search(r"primary key|unique", rest, re.I) or any(a <= n <= b for a, b in keyed))): add(n, f"{kind} {what}", has, needs)
     for n, line in enumerate(lines if lang != "json" else [], 1):
         if not SIZED.search(line): continue
