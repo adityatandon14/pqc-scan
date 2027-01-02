@@ -1246,3 +1246,41 @@ def test_signatures_that_are_not_cryptographic_are_left_alone(tmp_path, name, co
     ("a.sql", "CREATE TABLE t (key_signature VARCHAR(128));", 128), ("a.sql", "CREATE TABLE t (public_key BINARY(32));", 32),
 ])
 def test_columns_described_in_xml_and_short_ones_that_do_hold_a_key(tmp_path, name, code, has): assert [b.has for b in put(tmp_path, name, code)["breaks"]] == [has]
+
+
+@pytest.mark.parametrize("name, code, expected", [
+    ("a.py", "from cryptography.hazmat.primitives.hpke import KEM, Suite\ns = Suite(KEM.X25519, k, a)", ("HPKE with X25519", "secrecy")), ("a.py", "s = CipherSuite.new(KEMId.DHKEM_P256_HKDF_SHA256, k, a)", ("HPKE with P256", "secrecy")),
+    ("a.ts", 'import { CipherSuite, DhkemX25519HkdfSha256 } from "@hpke/core";\nconst s = new CipherSuite({ kem: new DhkemX25519HkdfSha256(), kdf, aead });', ("HPKE with X25519", "secrecy")), ("a.ts", "const s = new CipherSuite({ kem: KemId.DhkemP256HkdfSha256 });", ("HPKE with P256", "secrecy")),
+    ("a.go", "var s = hpke.NewSuite(hpke.KEM_X25519_HKDF_SHA256, kdf, aead)", ("HPKE with X25519", "secrecy")), ("a.go", "t := hybrid.DHKEM_X25519_HKDF_SHA256_HKDF_SHA256_AES_256_GCM_Key_Template()", ("HPKE with X25519", "secrecy")),
+    ("a.rs", "use hpke::kem::X25519HkdfSha256;\nlet (sk, pk) = X25519HkdfSha256::gen_keypair(&mut rng);", ("HPKE with X25519", "secrecy")), ("a.rs", "let h = Hpke::new(Mode::Base, KemAlgorithm::DhKem25519, kdf, aead);", ("HPKE with X25519", "secrecy")),
+    ("A.java", "HPKE h = new HPKE(HPKE.mode_base, HPKE.kem_X25519_SHA256, HPKE.kdf_HKDF_SHA256, HPKE.aead_AES_GCM128);", ("HPKE with X25519", "secrecy")), ("a.json", '{"suite": "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519"}', ("HPKE with X25519", "secrecy")),
+    ("A.java", 'import com.google.crypto.tink.*;\nvar t = KeyTemplates.get("DHKEM_X25519_HKDF_SHA256_HKDF_SHA256_AES_256_GCM");', ("HPKE with X25519", "secrecy")),
+    ("a.js", "import tweetnacl from 'tweetnacl';\nconst k = tweetnacl.box.keyPair();", ("X25519", "secrecy")), ("a.js", "const lib = require('tweetnacl');\nconst s = lib.sign.detached(m, k);", ("Ed25519", "signature")),
+    ("a.js", "const { box } = require('tweetnacl');\nconst k = box.keyPair();", ("X25519", "secrecy")), ("a.js", "import { sign as edSign } from 'tweetnacl';\nconst s = edSign.detached(m, k);", ("Ed25519", "signature")),
+    ("a.js", "import { generateKey } from 'openpgp';\nconst k = await generateKey({ type: 'ecc', userIDs: [] });", ("OpenPGP", "keys")), ("a.js", "const selfsigned = require('selfsigned');\nconst p = selfsigned.generate(attrs);", ("key, type not in the code", "keys")),
+    ("a.py", "from cryptography.hazmat.primitives.hpke import KEM, Suite\ns = Suite(KEM.MLKEM768_X25519, k, a)", ("MLKEM768_X25519", "done")), ("a.go", "k := hpke.MLKEM768X25519()", ("MLKEM768X25519", "done")),
+    ("a.js", "import { ml_kem768 } from '@noble/post-quantum/ml-kem';\nconst k = ml_kem768.keygen();", ("ml_kem768", "done")),
+])
+def test_hpke_and_names_taken_from_javascript_libraries(tmp_path, name, code, expected): assert found(put(tmp_path, name, code)) == [expected]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.py", "x = KEM.X25519"), ("a.ts", "import { CipherSuite, DhkemX25519HkdfSha256 } from '@hpke/core';"), ("a.rs", "use hpke::kem::X25519HkdfSha256;"), ("a.js", "const { sign } = require('jsonwebtoken');\nconst b = box.keyPair(); const s = sign.detached(m);"),
+    ("a.js", "import { box } from './layout';\nconst k = box.open();"), ("a.js", "import { generateKey } from './cache';\nconst k = generateKey({ id });"),
+])
+def test_hpke_and_library_names_from_elsewhere_are_left_alone(tmp_path, name, code): assert found(put(tmp_path, name, code)) == []
+
+
+@pytest.mark.parametrize("name, code, has", [
+    ("gunicorn.conf.py", "limit_request_field_size = 4094", 4094), ("i.yaml", 'metadata:\n  annotations:\n    nginx.ingress.kubernetes.io/proxy-buffer-size: "4k"', 4096), ("cm.yaml", 'data:\n  large-client-header-buffers: "4 4k"', 4096),
+    ("a.py", "payload, sig = data[:-64], data[-64:]", 64), ("a.go", "msg, sig := data[:len(data)-64], data[len(data)-64:]", 64),
+])
+def test_more_places_that_are_too_small(tmp_path, name, code, has): assert [b.has for b in put(tmp_path, name, code)["breaks"]] == [has]
+
+
+@pytest.mark.parametrize("name, code", [("gunicorn.conf.py", "limit_request_field_size = 8190"), ("i.yaml", 'nginx.ingress.kubernetes.io/proxy-buffer-size: "16k"'), ("a.py", "head, design = data[:-64], data[-64:]"), ("a.py", "msg, sig = data[:-32], data[-32:]")])
+def test_places_that_are_big_enough_are_left_alone(tmp_path, name, code): assert put(tmp_path, name, code)["breaks"] == []
+
+
+def test_a_line_that_repeats_is_reported_every_time(tmp_path):
+    assert [u.line for u in put(tmp_path, "a.py", "x = 1\nk = rsa.generate_private_key(a, b)\nx = 1\nk = rsa.generate_private_key(a, b)")["uses"]] == [2, 4]

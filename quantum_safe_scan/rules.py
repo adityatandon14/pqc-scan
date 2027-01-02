@@ -105,7 +105,7 @@ RULES = [
     r("js", r"\b(ed25519|ed448|secp256k1|schnorr|p256|p384|p521)\.(?:sign|verify)(?:Async)?\(", "$1", SIGNATURE, needs="@noble/"),
     r("js", r"\b(x25519|x448|secp256k1|p256|p384|p521)\.getSharedSecret\(", "$1", SECRECY, needs="@noble/"),
     r("js", r"\bnew\s+(?:\w+\.)?(?:EC|ec)\(\s*['\"](secp256k1|p\d{3}|curve25519|ed25519)['\"]", "$1", KEYS),
-    r("js", r"\bnacl\.box(?:\.\w+)*\(", "X25519", SECRECY, needs="nacl"), r("js", r"\bnacl\.sign(?:\.\w+)*\(", "Ed25519", SIGNATURE, needs="nacl"),
+    r("js", r"\b(?:tweet)?nacl\.box(?:\.\w+)*\(", "X25519", SECRECY, needs="nacl"), r("js", r"\b(?:tweet)?nacl\.sign(?:\.\w+)*\(", "Ed25519", SIGNATURE, needs="nacl"),
     r("js", r"\bsubtle\.(?:generateKey|importKey)\(.*?['\"](Ed25519)['\"]", "$1", SIGNATURE), r("js", r"\bsubtle\.(?:generateKey|importKey)\(.*?['\"](X25519)['\"]", "$1", SECRECY),
     r("js", r"\bed\.(?:sign|verify)(?:Async)?\(", "ed25519", SIGNATURE, needs="@noble/ed25519"),
     r("js", r"\b(ed25519|secp256k1)\.(?:sign|verify)\(", "$1", SIGNATURE, needs="ethereum-cryptography/"), r("js", r"\b(secp256k1)\.getSharedSecret\(", "$1", SECRECY, needs="ethereum-cryptography/"),
@@ -274,7 +274,7 @@ RULES = [
     r("csharp", r"\.CreateRsaKey(?:Async)?\(", "RSA", KEYS, needs="Azure.Security.KeyVault"), r("csharp", r"\.CreateEcKey(?:Async)?\(", "elliptic curve", KEYS, needs="Azure.Security.KeyVault"),
     # Java: web3j, Tink and JSch
     r("java", r"\bKeys\.createEcKeyPair\(|\bECKeyPair\.create\(|\bCredentials\.create\(|\bSign\.sign(?:Prefixed)?Message\(", "secp256k1", SIGNATURE, needs="org.web3j"),
-    r("java", r"\bKeyTemplates\.get\(\s*\"((?:ECDSA|RSA_SSA|ED25519)\w*)\"", "$1", SIGNATURE, needs="crypto.tink"), r("java", r"\bKeyTemplates\.get\(\s*\"((?:ECIES|DHKEM_X25519|DHKEM_P\d+)\w*)\"", "$1", SECRECY, needs="crypto.tink"),
+    r("java", r"\bKeyTemplates\.get\(\s*\"((?:ECDSA|RSA_SSA|ED25519)\w*)\"", "$1", SIGNATURE, needs="crypto.tink"), r("java", r"\bKeyTemplates\.get\(\s*\"(ECIES\w*)\"", "$1", SECRECY, needs="crypto.tink"),
     r("java", r"\bKeyPair\.genKeyPair\([^)]*\bKeyPair\.(RSA|DSA|ECDSA|ED25519)\b", "$1", KEYS, needs="jcraft"),
     # Ethereum wallets in TypeScript and Python, Noise handshakes, and key readers and builders of common token, SSH and PGP libraries
     r("js", _CALLED + r"(?:privateKeyToAccount|mnemonicToAccount|hdKeyToAccount|generatePrivateKey)\(", "secp256k1", SIGNATURE, needs=re.compile(r"['\"]viem/accounts['\"]")), r("python", r"\bkeys\.P(?:rivate|ublic)Key(?:\.from_\w+)?\(", "secp256k1", SIGNATURE, needs="eth_keys"),
@@ -329,6 +329,15 @@ RULES = [
     r("csharp", r"\bnew\s+Create(Rsa|Ec)KeyOptions\(", "$1", KEYS, needs="KeyOptions("),
     r("rust", r"\bage::x25519::Identity::generate\(", "X25519", SECRECY), r("rust", r"\bsecp\w*\.generate_keypair\(", "secp256k1", SIGNATURE, needs="secp256k1"),
     r("shell", r"\beasyrsa\b(?!.*--use-algo[= ]ed)(?!.*--use-algo[= ]ec).*\s(?:build-ca|gen-req|build-(?:server|client|serverClient)-full)\b", "RSA", KEYS), r("config", r"^\s*key_?type:\s*['\"]?(rsa|ec)-?\d{3,4}\b", "$1", KEYS, re.I),
+    # HPKE (RFC 9180), which encrypts a message to someone's public key. Lines that only import the name are left out.
+    r("python", r"\bKEM\.(X25519|P256|P384|P521)\b", "HPKE with $1", SECRECY, needs="hpke"), r("python", r"\bKEM\.(MLKEM\d+_\w+)\b", "$1", DONE, needs="hpke"),
+    r("js", r"(?:\bnew\s+|\bKemId\.)Dhkem(X25519|X448|P256|P384|P521|Secp256k1)Hkdf\w+", "HPKE with $1", SECRECY),
+    r("python java js go csharp rust config json", r"^(?!\s*(?:from|import|export)\b).*?DHKEM_?(X25519|X448|P256|P384|P521)_(?:HKDF|AES|CHACHA)", "HPKE with $1", SECRECY, needs="DHKEM"),      # Tink, pyhpke and the cipher suites of MLS
+    r("go", r"\bhpke\.KEM_(X25519|X448|P256|P384|P521)_HKDF\w*", "HPKE with $1", SECRECY), r("go", r"\bhpke\.(KEM_X(?:WING|25519_KYBER768\w*)|MLKEM\d+\w*)\b", "$1", DONE),
+    r("rust", r"^(?!\s*(?:pub\s+)?use\b).*?\b(?:Dh)?(X25519|X448|P256|P384|P521)HkdfSha\d+\b", "HPKE with $1", SECRECY, needs="HkdfSha"), r("rust", r"\bKemAlgorithm::DhKem(P256|P384|P521)\b", "HPKE with $1", SECRECY), r("rust", r"\bKemAlgorithm::DhKem(25519|448)\b", "HPKE with X$1", SECRECY),
+    r("java", r"\bHPKE\.kem_(X25519|X448|P256|P384|P521)_SHA\d+", "HPKE with $1", SECRECY),
+    r("js", r"(?<![\w.])(ml_kem\d+(?:_\w+)?|ml_dsa\d+|slh_dsa_\w+)\.\w+\(", "$1", DONE, needs="post-quantum"),
+    r("js", r"\bselfsigned\.generate\(", ANY_KEY, KEYS, needs="selfsigned"),
 ]
 
 # Names that can be imported under another one: from ...asymmetric import rsa as _rsa. The group around the whole import is what to look in.
@@ -344,6 +353,16 @@ def rust_renamed(text: str) -> dict[str, str]:
             if new and new != "_": out[new] = (path + name).lstrip(":")
             if mark == "{": outer.append(path); path += name
             elif mark == "}" and outer: path = outer.pop()
+    return out
+
+# JavaScript: import naclLib from "tweetnacl", or const { box } = require("tweetnacl"). Each name stands for the one the rules know.
+JS_LIBRARY = re.compile(r"(?:\bimport\s+(?:\*\s*as\s+)?|\b(?:const|let|var)\s+)(?:(?P<name>[\w$]+)|\{(?P<names>[^{}]*)\})\s*(?:from\s*|=\s*require\(\s*)['\"](?:tweet(?P<nacl>nacl)|(?P<openpgp>openpgp))(?:/[\w-]+)?['\"]")
+def js_renamed(text: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for m in JS_LIBRARY.finditer(text):
+        library = m["nacl"] or m["openpgp"]
+        if m["name"]: out[m["name"]] = library
+        for old, new in re.findall(r"(\w+)(?:(?:\s+as\s+|\s*:\s*)(\w+))?", m["names"] or ""): out[new or old] = f"{library}.{old}"
     return out
 
 # Go puts the new name first: gorsa "crypto/rsa". The name to use in the rules is the package's own.
@@ -465,6 +484,8 @@ HALVES["java"] = r"\bcopyOfRange\(\s*" + _SIG + r"\s*,\s*32\b|" + _SIG + r"\.sub
 _TAKEN = r"(?<![\w.])((?:\w*signature|\w*_sig|sig)(?:_?bytes)?)\b\s*(?:,\s*\w+\s*)*"
 CUT_OUT = {"python": _TAKEN + r"=\s*[\w.]+\[\s*(?:0\s*)?:\s*(64)\s*\]|(?<!\w)(?:self\.)?" + _TAKEN.removeprefix(r"(?<![\w.])") + r"=\s*(?:await\s+)?(?![\w.]*hmac)[\w.]+\.read(?:exactly)?\(\s*(64)\s*\)", "go": _TAKEN + r":?=\s*[\w.]+\[\s*(?:0\s*)?:\s*(64)\s*\]", "js": _TAKEN + r"=\s*[\w.]+\.(?:slice|subarray)\(\s*0\s*,\s*(64)\s*\)"}
 CUT_OUT["java"] = r"(?<![\w.])(?:\w*[sS]ignature|\w*[sS]ig)(?:[bB]ytes)?\s*=\s*(?:Arrays\.copyOf(?:Range)?\(\s*\w+\s*,\s*(?:0\s*,\s*)?|\w+\.copyOfRange\(\s*0\s*,\s*)(64)\s*\)"
+# message, sig = data[:-64], data[-64:]: both at once
+for _lang in ("python", "go"): CUT_OUT[_lang] += r"|(?<![\w.])\w+\s*,\s*(?:\w*signature|\w*_sig|sig)(?:_?bytes)?\s*:?=\s*[\w.]+\[\s*:[^\]]*\]\s*,\s*[\w.]+\[\s*(?:-|len\(\w+\)\s*-\s*)(64)\s*:\s*\]"
 # signature = data[32:96], data[-64:] or data[i:i + 64]: the same from the middle or the end. The groups are where it starts, where it ends, and the size if it's written as i + 64
 _SLICE = {"python go": r":?=\s*[\w.]+\[\s*(-?\w+)\s*:\s*(?:(\d+)|\2\s*\+\s*(64))?\s*\]", "js": r"=\s*[\w.]+\.(?:slice|subarray)\(\s*(-?\w+)\s*(?:,\s*(?:(\d+)|\2\s*\+\s*(64))\s*)?\)"}
 CUT_FROM = {lang: _TAKEN + pattern for langs, pattern in _SLICE.items() for lang in langs.split()}
@@ -477,9 +498,9 @@ BUFFERS = {"rust": r"\btype\s+(\w*Sig(?:nature)?(?:Bytes)?)\s*=\s*\[u8;\s*(\d+)\
 BUFFERS["csharp"] = BUFFERS["java"] + r"|\b(\w*(?:[sS]ig|[sS]ignature)\w*)\s*=\s*stackalloc\s+byte\[(\d+)\]"
 # /^[0-9a-f]{128}$/ next to a signature. 64 hex characters is left out, because that's usually an HMAC.
 FIXED_PATTERN = re.compile(r"\[((?:0-9|a-f|A-F|a-z|A-Z|\\?[-+/_=]|\\w|\\d)+)\]\{(86|87|88|96|128|130|132)\}")
-RESPONSE_BUFFER = re.compile(r"^\s*(?:proxy|fastcgi|uwsgi|scgi|grpc)_buffer_size\s+(\d+)([km]?)\s*;", re.I)
-HEADER_LIMITS = [r"\blarge_client_header_buffers\s+\d+\s+(\d+)([km]?)", r"max-http-(?:request-)?header-size\s*[:=]\s*['\"]?(\d+)\s*([km]?)", r"^\s*LimitRequestFieldSize\s+(\d+)()", r"maxHttpHeaderSize\s*=\s*\"(\d+)([km]?)\"", r"^\s*buffer-size\s*=\s*(\d+)()\s*$"]
-HEADER_LIMITS_IN_CODE = {"js": r"\bmaxHeaderSize\s*:\s*(\d+)\b(?!\s*[*<])", "go": r"\bMaxHeaderBytes\s*[:=]\s*(\d+)\b(?!\s*[*<])"}
+RESPONSE_BUFFER = re.compile(r"^\s*(?:(?:proxy|fastcgi|uwsgi|scgi|grpc)_buffer_size\s+|['\"]?(?:nginx\.ingress\.kubernetes\.io/)?proxy-buffer-size['\"]?\s*:\s*['\"]?)(\d+)([km]?)['\"]?\s*(?:;|$)", re.I)      # nginx, and its settings in Kubernetes
+HEADER_LIMITS = [r"\blarge_client_header_buffers\s+\d+\s+(\d+)([km]?)", r"max-http-(?:request-)?header-size\s*[:=]\s*['\"]?(\d+)\s*([km]?)", r"^\s*LimitRequestFieldSize\s+(\d+)()", r"maxHttpHeaderSize\s*=\s*\"(\d+)([km]?)\"", r"^\s*buffer-size\s*=\s*(\d+)()\s*$", r"^\s*large-client-header-buffers\s*:\s*['\"]?\d+\s+(\d+)([km]?)"]
+HEADER_LIMITS_IN_CODE = {"python": r"^\s*limit_request_field_size\s*=\s*(\d+)\b(?!\s*[*<])", "js": r"\bmaxHeaderSize\s*:\s*(\d+)\b(?!\s*[*<])", "go": r"\bMaxHeaderBytes\s*[:=]\s*(\d+)\b(?!\s*[*<])"}
 _SETS_COOKIE = r"(?:\bnew Cookie|Cookies\.Append|set_cookie|setCookie|res\.cookie|cookies\(?\)?\.set)\("
 SETS_COOKIE = re.compile(_SETS_COOKIE, re.I)
 COOKIE = re.compile(_SETS_COOKIE + r".*\b(?:\w*jwt\w*|(?:access|id|auth|session)_?token)\b", re.I)

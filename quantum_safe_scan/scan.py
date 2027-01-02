@@ -85,8 +85,10 @@ def uses(lines: list[str], lang: str, path: str, test: bool) -> list[Use]:
     renamed = {new: old for imports, pair in [rules.RENAMED[lang]] for m in imports.finditer(text) for old, new in pair.findall(m[m.lastindex]) if not re.match(r"_?generate_(?:rsa|ec|dsa)_", new)} if lang in rules.RENAMED else {}
     if lang == "go": renamed = {m[1]: m[m.lastgroup] for m in rules.GO_RENAMED.finditer(text) if m[1] != m[m.lastgroup]}
     if lang == "rust": renamed = rules.rust_renamed(text)
+    if lang == "js": renamed = {**renamed, **rules.js_renamed(text)}
     other_names = re.compile(rf"(?<![\w.:])({'|'.join(map(re.escape, renamed))})(?=[.(]|::)") if renamed else None
     joined = set()                                                          # what the line before already reported from this one
+    nothing = set()                                                         # lines no rule matches. Generated code repeats the same ones thousands of times
     for n, line in enumerate(lines, 1):
         seen, first, own = joined, len(out), len(line); joined = set()
         if not line or line.isspace(): continue
@@ -98,8 +100,11 @@ def uses(lines: list[str], lang: str, path: str, test: bool) -> list[Use]:
             line = " ".join(x.rstrip().removesuffix("\\") for x in lines[n - 1:end]); joined = seen
         if lang == "js": line = re.sub(r"\(0,\s*([\w$.]+)\)\(", r"\1(", line); line = re.sub(r"\b(\w+?)_\d+(?:\.default)?\.(?=\w)", r"\1.", line)      # TypeScript turns crypto.sign() into (0, crypto_1.sign)()
         if other_names: line = other_names.sub(lambda m: renamed[m[1]], line)
+        if line in nothing: continue
+        matched = False
         for rule in active:
             for m in rule.pattern.finditer(line):
+                matched = True
                 if m.start() >= own: continue
                 if lang == "shell" and SAYS.match(line): continue
                 if lang not in ("json", "shell") and is_prose(line, m.start(1) if m.groups() and m[1] else m.start(), rule.job == rules.DONE):
@@ -113,6 +118,7 @@ def uses(lines: list[str], lang: str, path: str, test: bool) -> list[Use]:
                     continue                                            # a hybrid list: the DONE rule reports it
                 if (name, rule.job) not in seen:
                     seen.add((name, rule.job)); out.append(Use(path, n, name, rule.job, shown.strip()[:160], test))
+        if not matched: nothing.add(line); continue
         lists = [u for u in out[first:] if u.job == rules.SECRECY and re.search(r"[,:]", u.algorithm)]
         out[first:] = [u for u in out[first:] if not any(u is not x and u.algorithm in re.split(r"[,:]", x.algorithm) for x in lists)]   # one setting, one finding
     for m in rules.CURVE_LIST.finditer(text) if lang == "config" else ():
