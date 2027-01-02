@@ -644,3 +644,22 @@ def test_an_rsa_pss_key_file_is_rsa(tmp_path): assert found(put(tmp_path, "k.pem
 
 
 def test_a_public_key_it_cannot_read_is_not_called_private(tmp_path): assert found(put(tmp_path, "k.pem", pem("PUBLIC KEY", "2a030405")))[0][0] == "public key, type not readable"
+
+
+# Found by reading what it missed in 40 npm packages
+@pytest.mark.parametrize("code, algorithm, job", [
+    ("const crypto = require('crypto');\nconst s = crypto.createSign('RSA-SHA' + bits);", "RSA or ECDSA", "signature"), ("import crypto from 'node:crypto';\nconst v = crypto.createVerify(signAlg);", "RSA or ECDSA", "signature"),
+    ("const { createSign } = require('crypto');\nconst s = createSign(alg);", "RSA or ECDSA", "signature"), ("import { createHash, createVerify } from \"crypto\";\nconst v = createVerify('RSA-' + alg);", "RSA or ECDSA", "signature"),
+    ("const crypto_1 = require('crypto');\nconst v = crypto_1.default.verify(digestAlg, data, key, sig);", "RSA, ECDSA or Ed25519", "signature"), ("import crypto from 'crypto';\nconst s = crypto.sign('sha' + bits, data, key);", "RSA, ECDSA or Ed25519", "signature"),
+    ("const crypto_1 = require('crypto');\nconst k = (0, crypto_1.generateKeyPairSync)(KEY_TYPE, {});", "chosen at runtime", "keys"), ("const crypto_1 = require('crypto');\nconst k = (0, crypto_1.publicEncrypt)({ key }, data);", "RSA", "secrecy"),
+    ("const crypto_1 = require('crypto');\nconst k = (0, crypto_1.diffieHellman)({ privateKey, publicKey });", "ECDH", "secrecy"), ("import { privateEncrypt } from 'crypto';\nconst s = privateEncrypt(key, data);", "RSA", "signature"),
+    ("const p = path.replace(/\\/*$/, '');\nconst k = generateKeyPairSync('rsa', {});\nconst g = 'x'; /* end */", "RSA or rsa", "keys"), ("const u = s.split(/[/*]/);\nconst k = generateKeyPairSync('rsa', {});\n/* end */", "RSA or rsa", "keys")])
+def test_node_calls_with_the_algorithm_in_a_variable(tmp_path, code, algorithm, job):
+    (name, kind), = found(put(tmp_path, "a.js", code)); assert name in algorithm.split(" or ") or name == algorithm; assert kind == job
+
+
+@pytest.mark.parametrize("code", [
+    "const jws = require('jws');\nconst s = jws.createSign({ header, payload });", "const crypto = require('crypto');\nconst h = crypto.createHash(alg);", "const crypto = require('crypto');\nfunction createVerify(opts) {}\nfunction generateKeyPair(type) {}",
+    "const crypto = require('crypto');\nconst k = await generateKeyPair(opts);", "const crypto = require('./crypto');\nconst s = crypto.sign(payload, secret);", "import { generateKeyPairSync } from 'crypto';\nimport { generateKeyPair } from './mine';\nconst k = await generateKeyPair(alg);", "import crypto from 'crypto';\nconst x = a / b; // crypto.sign(alg, data, key)\nconst y = c / d; /* crypto.createSign(alg) */",
+    "const a = { b: 1 }; // generateKeyPairSync('rsa', {})", "const r = /x/; /* generateKeyPairSync('rsa', {}) */"])
+def test_leaves_node_calls_with_similar_names_alone(tmp_path, code): assert found(put(tmp_path, "a.js", code)) == []

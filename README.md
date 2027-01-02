@@ -85,7 +85,7 @@ Key files that only say `PRIVATE KEY` or `PUBLIC KEY` are opened to see which al
 
 C# was added in January 2027. One of the 30 projects is written in it. pqc-scan finds 36 uses there, all 36 were read, and all were real. Rust was added the same month. It finds 37 places in those projects, all in one of them, and all 37 were read and are real. In five well-known Rust packages (jsonwebtoken, rcgen, rsa, josekit and russh), 88 findings were read. All were real, and one had the wrong name, which is fixed.
 
-There's no such check of what it misses in Java, JavaScript, C# or Rust.
+There's no such check of what it misses in Java, JavaScript, C# or Rust. For JavaScript, calls it missed in 42 npm packages were looked for by eye in January 2027. It missed Node calls that take the algorithm from a variable, such as `crypto.createSign('RSA-SHA' + bits)`. Those are now found: 20 in the npm packages and one in the 30 projects, all read and all real.
 
 **The size list is less exact.** In the same 30 projects it has 11 findings outside test folders. All 11 were read. Six are right: two length checks on Ed25519 signatures, three columns for login tokens and one for a public key. Five are wrong, all in one project (Ory Hydra): its `signature` column holds a secret-key code (an HMAC), which quantum computers don't break. Eight more like those are now skipped, because the table uses the column as its key. So look at each one before you change anything.
 

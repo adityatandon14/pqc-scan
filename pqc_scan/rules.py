@@ -26,11 +26,19 @@ class Rule:
     pattern: re.Pattern
     algorithm: str          # may be "$1" to use what the pattern captured
     job: str
-    needs: str = ""         # the file must contain this for the rule to apply
+    needs: str | re.Pattern = ""      # the file must contain this for the rule to apply
+
+    def applies(self, text: str) -> bool: return self.needs in text if isinstance(self.needs, str) else bool(self.needs.search(text))
 
 
 def r(langs: str, pattern: str, algorithm: str, job: str, flags=0, needs="") -> Rule:
     return Rule(tuple(langs.split()), re.compile(pattern, flags), algorithm, job, needs)
+
+
+# Node's own crypto module, and a function taken from it by name: import { createSign } from "node:crypto"
+NODE_CRYPTO = re.compile(r"(?:\bfrom|\brequire\(|\bimport\(?)\s*['\"](?:node:)?crypto['\"]")
+def from_node(name: str) -> re.Pattern: return re.compile(rf"\{{[^{{}}]*\b{name}\b[^{{}}]*\}}\s*(?:=\s*require\(\s*|from\s*)['\"](?:node:)?crypto['\"]")
+_CALLED = r"(?<![\w.$])(?<!function )"
 
 
 RULES = [
@@ -74,6 +82,12 @@ RULES = [
     r("js", r"\bcreateECDH\(", "ECDH", SECRECY), r("js", r"\bcreateDiffieHellman(?:Group)?\(|\bgetDiffieHellman\(", "Diffie-Hellman", SECRECY),
     r("js", r"\b(?:publicEncrypt|privateDecrypt)\(", "RSA", SECRECY),
     r("js", r"\bcreate(?:Sign|Verify)\(\s*['\"](?:RSA-)?(SHA\d+)(?:WithRSAEncryption)?['\"]", "RSA or ECDSA with $1", SIGNATURE, re.I),
+    # The same calls with the algorithm in a variable. The call itself only works with public-key algorithms.
+    r("js", r"\b\w*crypto\w*\.create(?:Sign|Verify)\(\s*(?!\)|['\"](?:RSA-)?SHA\d+(?:WithRSAEncryption)?['\"])", "RSA or ECDSA", SIGNATURE, re.I, needs=NODE_CRYPTO),
+    *(r("js", _CALLED + name + r"\(\s*(?!\)|['\"](?:RSA-)?SHA\d+(?:WithRSAEncryption)?['\"])", "RSA or ECDSA", SIGNATURE, re.I, needs=from_node(name)) for name in ("createSign", "createVerify")),
+    r("js", r"\b\w*[cC]rypto\w*\.generateKeyPair(?:Sync)?\(\s*(?![\s)'\"])", "chosen at runtime", KEYS, needs=NODE_CRYPTO),
+    *(r("js", _CALLED + name + r"\(\s*(?![\s)'\"])", "chosen at runtime", KEYS, needs=from_node(name)) for name in ("generateKeyPair", "generateKeyPairSync")),
+    r("js", r"\b(?:node)?crypto\.(?:sign|verify)\(\s*[^\s,()][^,]*,", "RSA, ECDSA or Ed25519", SIGNATURE, re.I, needs=NODE_CRYPTO), r("js", r"\b(?:privateEncrypt|publicDecrypt)\(", "RSA", SIGNATURE, needs=NODE_CRYPTO),
     r("js", r"\bname['\"]?:\s*['\"](RSA-OAEP|ECDH|X25519)['\"]", "$1", SECRECY),
     r("js", r"\bname['\"]?:\s*['\"](RSASSA-PKCS1-v1_5|RSA-PSS|ECDSA|Ed25519)['\"]", "$1", SIGNATURE),
     r("js", r"\bsubtle\.(?:sign|verify)\(\s*['\"](RSASSA-PKCS1-v1_5|Ed25519)['\"]", "$1", SIGNATURE),

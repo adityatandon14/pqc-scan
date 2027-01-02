@@ -29,8 +29,9 @@ class Break:
 def strip_comments(text: str, lang: str) -> list[str]:
     """Blanks out comments but keeps line numbers. Strings survive, because 'RS256' in a string is a real finding."""
     if lang in ("java", "js", "go", "csharp", "prisma"):
-        token = re.compile(r"\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|//[^\n]*|/\*.*?\*/", re.S)
-        text = token.sub(lambda m: re.sub(r"[^\n]", " ", m[0]) if m[0].startswith("/") else m[0], text)
+        pattern = r"(?<=[(,=:\[!&|?{};])[ \t]*/(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n\[])+/|" if lang == "js" else ""      # in /\/*$/ the /* doesn't start a comment
+        token = re.compile(pattern + r"\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|(?P<comment>//[^\n]*|/\*.*?\*/)", re.S)
+        text = token.sub(lambda m: re.sub(r"[^\n]", " ", m[0]) if m["comment"] else m[0], text)
     elif lang == "rust":      # 'a is a lifetime, not the start of a string
         token = re.compile(r"r(#*)\".*?\"\1|\"(?:\\.|[^\"\\])*\"|'(?:\\[^\n']+|\\'|[^'\\\n])'|//[^\n]*|/\*.*?\*/", re.S)
         text = token.sub(lambda m: re.sub(r"[^\n]", " ", m[0]) if m[0].startswith("/") else m[0], text)
@@ -79,11 +80,13 @@ def list_around(lines: list[str], n: int, most: int = 60) -> tuple[str, str]:
 
 def uses(lines: list[str], lang: str, path: str, test: bool) -> list[Use]:
     out, text = [], "\n".join(lines)
-    active = [rule for rule in rules.RULES if lang in rule.langs and rule.needs in text]
+    active = [rule for rule in rules.RULES if lang in rule.langs and rule.applies(text)]
     joined = set()                                                          # what the line before already reported from this one
     for n, line in enumerate(lines, 1):
         seen, first, own = joined, len(out), len(line); joined = set()
         if lang in ("java", "js", "csharp") and line.rstrip().endswith("(") and n < len(lines): line = line.rstrip() + lines[n].strip(); joined = seen      # the name is often on the next line
+        shown = line
+        if lang == "js": line = re.sub(r"\(0,\s*([\w$.]+)\)\(", r"\1(", line); line = re.sub(r"\b(\w+?)_\d+(?:\.default)?\.(?=\w)", r"\1.", line)      # TypeScript turns crypto.sign() into (0, crypto_1.sign)()
         for rule in active:
             for m in rule.pattern.finditer(line):
                 if m.start() >= own: continue
@@ -98,7 +101,7 @@ def uses(lines: list[str], lang: str, path: str, test: bool) -> list[Use]:
                 if rule.job == rules.SECRECY and re.search(r"mlkem|ml-kem|sntrup", name, re.I):
                     continue                                            # a hybrid list: the DONE rule reports it
                 if (name, rule.job) not in seen:
-                    seen.add((name, rule.job)); out.append(Use(path, n, name, rule.job, line.strip()[:160], test))
+                    seen.add((name, rule.job)); out.append(Use(path, n, name, rule.job, shown.strip()[:160], test))
         lists = [u for u in out[first:] if u.job == rules.SECRECY and re.search(r"[,:]", u.algorithm)]
         out[first:] = [u for u in out[first:] if not any(u is not x and u.algorithm in re.split(r"[,:]", x.algorithm) for x in lists)]   # one setting, one finding
     for m in rules.CURVE_LIST.finditer(text) if lang == "config" else ():
