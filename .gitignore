@@ -4,4 +4,4 @@ build/
 .pytest_cache/
 measured-projects/
 cbom.json
-pqc-scan.txt
+quantum-safe-scan.txt

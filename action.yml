@@ -1,4 +1,4 @@
-name: pqc-scan
+name: quantum-safe-scan
 description: Finds encryption that quantum computers break, and the code that breaks when you replace it.
 inputs:
   path: { description: Folder to scan, default: "." }
@@ -12,6 +12,6 @@ runs:
       env: { PYTHONPATH: "${{ github.action_path }}", SCAN_PATH: "${{ inputs.path }}", FAIL_ON: "${{ inputs.fail-on }}" }
       run: |
         set +e
-        python -m pqc_scan "$SCAN_PATH" --cbom cbom.json ${FAIL_ON:+--fail-on "$FAIL_ON"} > pqc-scan.txt; code=$?
-        cat pqc-scan.txt; { echo '```'; cat pqc-scan.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+        python -m quantum_safe_scan "$SCAN_PATH" --cbom cbom.json ${FAIL_ON:+--fail-on "$FAIL_ON"} > quantum-safe-scan.txt; code=$?
+        cat quantum-safe-scan.txt; { echo '```'; cat quantum-safe-scan.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
         exit $code

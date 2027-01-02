@@ -1,6 +1,6 @@
 # How it was measured
 
-It was checked against a second method that works differently: follow each file's imports from the standard crypto libraries and list every public-key call. The table shows how many of those pqc-scan also found.
+It was checked against a second method that works differently: follow each file's imports from the standard crypto libraries and list every public-key call. The table shows how many of those quantum-safe-scan also found.
 
 | | Projects used while writing the rules | Projects kept aside until the end |
 |---|---|---|

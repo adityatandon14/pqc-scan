@@ -25,7 +25,7 @@ def build(result: dict, tests: bool = False) -> dict:
     for u in result["uses"]:
         if tests or not u.test: groups[(u.algorithm, primitive(u), level(u))].append(u)
     return {"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
-            "metadata": {"tools": {"components": [{"type": "application", "name": "pqc-scan", "version": __version__}]}},
+            "metadata": {"tools": {"components": [{"type": "application", "name": "quantum-safe-scan", "version": __version__}]}},
             "components": [{"type": "cryptographic-asset", "bom-ref": f"crypto/{i}", "name": name,
                             "cryptoProperties": {"assetType": "algorithm", "algorithmProperties": {"primitive": prim, "nistQuantumSecurityLevel": lvl}},
                             "evidence": {"occurrences": [{"location": u.path, "line": u.line} for u in items]}}

@@ -3,9 +3,9 @@ from pathlib import Path
 
 import pytest
 
-from pqc_scan import cbom, report, rules, sizes
-from pqc_scan.__main__ import main
-from pqc_scan.scan import scan
+from quantum_safe_scan import cbom, report, rules, sizes
+from quantum_safe_scan.__main__ import main
+from quantum_safe_scan.scan import scan
 
 SHOP = Path(__file__).parent.parent / "example" / "shop"
 

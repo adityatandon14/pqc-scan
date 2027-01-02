@@ -40,7 +40,7 @@ def text(result: dict, tests: bool = False, most: int = 5) -> str:
         out[1:1] = [f"{count(len(unread), 'file was', 'files were')}n't read (over 2 MB, no permission, or a notebook saved in an unusual way): {', '.join(unread[:most])}{f' and {len(unread) - most} more' if len(unread) > most else ''}."]
     if other := result["unsupported"]:
         names = ", ".join(f"{name} ({count(n, 'file', 'files')})" for name, n in other.items())
-        out[1:1] = [f"Not checked, because pqc-scan can't read these languages yet: {names}."]
+        out[1:1] = [f"Not checked, because quantum-safe-scan can't read these languages yet: {names}."]
     if breaks:
         out += ["FIX BEFORE YOU SWITCH: the new values are bigger, and these places assume the old size", ""]
         for (what, has, needs), items in _group(breaks, lambda b: (b.what, b.has, b.needs)):

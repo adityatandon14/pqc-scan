@@ -1,6 +1,6 @@
-# pqc-scan
+# quantum-safe-scan
 
-[![tests](https://github.com/adityatandon14/pqc-scan/actions/workflows/test.yml/badge.svg)](https://github.com/adityatandon14/pqc-scan/actions/workflows/test.yml)
+[![tests](https://github.com/adityatandon14/quantum-safe-scan/actions/workflows/test.yml/badge.svg)](https://github.com/adityatandon14/quantum-safe-scan/actions/workflows/test.yml)
 
 Finds encryption in your code that quantum computers could break, and what may stop working when you replace it.
 
@@ -10,7 +10,7 @@ Future quantum computers will be able to break the encryption most software uses
 
 Replacing it is the hard part. The new signatures are about 50 times bigger, so database columns, cookies and length checks built for the old ones stop working. Auth.js, a popular login library, keeps its login tokens in a MySQL column of [2,048 characters](https://github.com/nextauthjs/next-auth/blob/a1a16a5a7780488c7449feece410033f445d0b31/packages/adapter-drizzle/src/lib/mysql.ts#L62). One new signature, written as text inside a token, takes 4,412.
 
-pqc-scan gives you both lists: what to replace, in order, and what will break, with the file and line.
+quantum-safe-scan gives you both lists: what to replace, in order, and what will break, with the file and line.
 
 ## Results
 
@@ -27,8 +27,8 @@ Measured on open-source projects I kept aside until the end:
 ## Try it
 
 ```
-git clone https://github.com/adityatandon14/pqc-scan && cd pqc-scan
-python -m pqc_scan example/shop
+git clone https://github.com/adityatandon14/quantum-safe-scan && cd quantum-safe-scan
+python -m quantum_safe_scan example/shop
 ```
 
 ```
@@ -67,14 +67,14 @@ REPLACE NEXT: signatures, which can be forged once a large quantum computer exis
 NIST's dates for RSA, ECDSA, EdDSA and Diffie-Hellman: deprecated after 2030, not allowed after 2035 (NIST IR 8547).
 ```
 
-To run it on your own code: `pip install git+https://github.com/adityatandon14/pqc-scan`, then `pqc-scan your/folder`. It needs Python 3.10 and nothing else. The `pqc-scan` on PyPI is a different project with the same name.
+To run it on your own code: `pip install git+https://github.com/adityatandon14/quantum-safe-scan`, then `quantum-safe-scan your/folder`. It needs Python 3.10 and nothing else.
 
 It reads Python, Jupyter notebooks, Java, Kotlin, Gradle files, JavaScript, TypeScript, Go, C#, Rust, shell scripts, Makefiles, Dockerfiles, SQL, Prisma, Terraform, YAML, JSON, `.env` files, nginx, Apache and HAProxy settings, SSH settings and key files. Templates such as `nginx.conf.template` and scripts with no file ending count too. It can't read C, PHP, Ruby or Swift yet. If it meets them, it says how many files it didn't check. It skips comments, sentences in error messages, HMACs and other things quantum computers don't break.
 
 ## Stop new ones in CI
 
 ```yaml
-- uses: adityatandon14/pqc-scan@main
+- uses: adityatandon14/quantum-safe-scan@main
   with:
     fail-on: secrecy      # or breaks, or any
 ```
@@ -91,8 +91,8 @@ It reads Python, Jupyter notebooks, Java, Kotlin, Gradle files, JavaScript, Type
 
 ## Other tools
 
-[CBOMkit](https://github.com/cbomkit/cbomkit), started by IBM, parses Java, Python and Go properly instead of matching text. It's the better choice if you only need an inventory. pqc-scan is for planning the change: what to do first, and what will stop working.
+[CBOMkit](https://github.com/cbomkit/cbomkit), started by IBM, parses Java, Python and Go properly instead of matching text. It's the better choice if you only need an inventory. quantum-safe-scan is for planning the change: what to do first, and what will stop working.
 
-Problems I haven't solved are in the [issues](https://github.com/adityatandon14/pqc-scan/issues).
+Problems I haven't solved are in the [issues](https://github.com/adityatandon14/quantum-safe-scan/issues).
 
 MIT licence.

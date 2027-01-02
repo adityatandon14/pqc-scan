@@ -1,5 +1,5 @@
 [project]
-name = "pqc-scan"
+name = "quantum-safe-scan"
 version = "0.1.0"
 description = "Finds encryption that quantum computers break, and the code that breaks when you replace it."
 readme = "README.md"
@@ -9,11 +9,11 @@ authors = [{ name = "Aditya Tandon" }]
 dependencies = []
 
 [project.scripts]
-pqc-scan = "pqc_scan.__main__:main"
+quantum-safe-scan = "quantum_safe_scan.__main__:main"
 
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["pqc_scan"]
+packages = ["quantum_safe_scan"]

@@ -1,4 +1,4 @@
-"""pqc-scan PATH: find encryption that quantum computers break, and the code that breaks when you replace it."""
+"""quantum-safe-scan PATH: find encryption that quantum computers break, and the code that breaks when you replace it."""
 from __future__ import annotations
 
 import argparse
@@ -11,7 +11,7 @@ from .scan import as_dict, scan
 
 
 def main(argv: list[str] | None = None) -> int:
-    a = argparse.ArgumentParser(prog="pqc-scan", description=__doc__)
+    a = argparse.ArgumentParser(prog="quantum-safe-scan", description=__doc__)
     a.add_argument("path")
     a.add_argument("--tests", action="store_true", help="include test, example and documentation folders")
     a.add_argument("--all", action="store_true", help="list every place instead of the first five")
@@ -20,7 +20,7 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--fail-on", choices=["secrecy", "breaks", "any"], help="exit with 1 if any are found, to stop new ones in CI")
     o = a.parse_args(argv)
     try: result = scan(o.path)
-    except FileNotFoundError: print(f"pqc-scan: no such file or folder: {o.path}", file=sys.stderr); return 2
+    except FileNotFoundError: print(f"quantum-safe-scan: no such file or folder: {o.path}", file=sys.stderr); return 2
     print(report.text(result, o.tests, 10**9 if o.all else 5), end="")
     if o.json: Path(o.json).write_text(json.dumps(as_dict(result), indent=1))
     if o.cbom: Path(o.cbom).write_text(json.dumps(cbom.build(result, o.tests), indent=1))

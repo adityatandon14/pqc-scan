@@ -1,8 +1,8 @@
-"""How much does pqc-scan miss? Checks it against a second method that works differently.
+"""How much does quantum-safe-scan miss? Checks it against a second method that works differently.
 
 Python: parse each file, follow its imports from `cryptography`, and list every public-key call.
 Go: read which names each file imports the crypto packages under, and list every public-key call on them.
-Then see how many of those lines pqc-scan also reported. Run: python measure/run.py FOLDER (projects are cloned there).
+Then see how many of those lines quantum-safe-scan also reported. Run: python measure/run.py FOLDER (projects are cloned there).
 """
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from pqc_scan.scan import SKIP, scan  # noqa: E402
+from quantum_safe_scan.scan import SKIP, scan  # noqa: E402
 
 CALLS = {"generate_private_key", "derive_private_key", "ECDH", "ECDSA", "OAEP", "PSS", "PKCS1v15", "generate_parameters", "DHParameterNumbers"}
 KEY_CLASSES = {"X25519PrivateKey", "X448PrivateKey", "Ed25519PrivateKey", "Ed448PrivateKey"}
