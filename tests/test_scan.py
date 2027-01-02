@@ -1144,3 +1144,19 @@ def test_more_limits_that_are_too_small(tmp_path, name, code, has): assert [b.ha
     ("a.sql", "CREATE TABLE a (signature MEDIUMTEXT, signature_note TINYTEXT, webhook_signature TINYTEXT);"), ("a.ts", "class A {\n  @Length(64)\n  signature: string;\n}"), ("a.ts", "class A {\n  @MaxLength(8000)\n  signature: string;\n}"),
 ])
 def test_limits_that_are_fine(tmp_path, name, code): assert put(tmp_path, name, code)["breaks"] == []
+
+
+@pytest.mark.parametrize("name, code, algorithms", [
+    ("application.yml", "jwt:\n  algorithm: ${JWT_ALG:RS256}", ["RS256 token"]), ("compose.yml", "services:\n  web:\n    environment:\n      JWT_ALGORITHM: ${JWT_ALG:-ES256}", ["ES256 token"]), ("A.java", '@Value("${jwt.algorithm:RS256}") String alg;', ["RS256 token"]),
+    ("a.yaml", "keyAlgorithm: ECDSA", ["ECDSA"]), ("a.yaml", "private_key_type: rsa", ["RSA"]), ("a.toml", 'key_type = "ecdsa"', ["ECDSA"]), ("a.yaml", "keyType: ed25519  # for the gateway", ["Ed25519"]), ("a.yaml", "keyType: RSA4096", ["RSA"]),
+    ("a.yaml", "signatureAlgorithm: SHA256WithRSA", ["RSA"]), ("a.yaml", "signature_algorithm: ecdsa-with-SHA256", ["ECDSA"]), ("a.tf", 'resource "tls_private_key" "b" { algorithm = "ECDSA" }', ["ECDSA"]),
+    ("a.go", 'import "github.com/libp2p/go-libp2p/core/crypto"\nk, _, _ := crypto.GenerateKeyPair(crypto.Ed25519, -1)', ["Ed25519"]), ("a.ts", "generateRegistrationOptions({ supportedAlgorithmIDs: [-7, -257] });", ["ES256 passkey", "RS256 passkey"]),
+])
+def test_settings_that_name_an_algorithm(tmp_path, name, code, algorithms): assert [a for a, _ in found(put(tmp_path, name, code))] == algorithms
+
+
+@pytest.mark.parametrize("name, code", [
+    ("a.yaml", "keyAlgorithm: AES"), ("a.yaml", "key_type: string"), ("a.yaml", "jwt:\n  algorithm: ${JWT_ALG:HS256}"), ("a.yaml", "signatureAlgorithm: HMAC-SHA256"), ("a.yaml", "# keyAlgorithm: ECDSA"), ("a.yaml", "monkey_type: rsa_team"),
+    ("a.go", 'import "example.com/crypto"\nk := crypto.GenerateKeyPair(crypto.Ed25519, -1)'), ("a.ts", "verify({ supportedAlgorithmIDs: [-70] });"),
+])
+def test_settings_that_name_something_else(tmp_path, name, code): assert found(put(tmp_path, name, code)) == []

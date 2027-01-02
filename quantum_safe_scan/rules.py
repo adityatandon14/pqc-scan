@@ -293,6 +293,15 @@ RULES = [
     r("rust", r"\bPKey::(?:private|public)_key_from_\w+\(", ANY_KEY, KEYS),
     # Signed email (DKIM) and signed files
     r("shell config", r"(?:^|[\s(`;|&])opendkim-genkey\b", "RSA", SIGNATURE), r("config", r"^[^#]*\b(?:key_?type|algorithm|alg|algo|a)['\"]?\s*[:=]\s*['\"]?(rsa|ed25519)-sha256\b", "$1", SIGNATURE, re.I), r("shell config", r"(?:^|[\s(`;|&])minisign\s(?:[^|;&]*\s)?-[a-zA-Z]{0,3}G\b", "Ed25519", SIGNATURE),
+    # A default for a setting: ${JWT_ALG:RS256} in Spring, ${JWT_ALG:-RS256} in Docker Compose and shells
+    r("config java shell", r"\$\{[\w.-]+:-?(RS256|RS384|RS512|PS256|PS384|PS512|ES256|ES384|ES512|ES256K|EdDSA)\}", "$1 token", SIGNATURE),
+    # Settings that name the kind of key or signature: keyAlgorithm: ECDSA, private_key_type: rsa, signature_algorithm: ecdsa-with-SHA256
+    r("config", r"^[\s-]*['\"]?(?:\w+[._-])*(?:private[_-]?)?key[_-]?(?:algorithm|algo|type)['\"]?\s*[:=]\s*['\"]?(RSA|ECDSA|ECC|DSA|Ed25519)['\"]?\s*(?:[,#}]|$)", "$1", KEYS, re.I),
+    r("config", r"^[\s-]*['\"]?(?:\w+[._-])*signature[_-]?(?:algorithm|algo)['\"]?\s*[:=]\s*['\"]?(?:sha-?\d+[_-]?with[_-]?)?(RSA|ECDSA|Ed25519)(?:[_-]?with[_-]?sha-?\d+|[_-]sha-?\d+|Encryption)?['\"]?\s*(?:[,#}]|$)", "$1", SIGNATURE, re.I),
+    r("config", r"\bresource\s+\"tls_private_key\".*\balgorithm\s*=\s*\"(RSA|ECDSA|ED25519)\"", "$1", KEYS),
+    # libp2p, and passkey settings in SimpleWebAuthn
+    r("go", r"\bcrypto\.GenerateKeyPair(?:WithReader)?\(\s*crypto\.(RSA|Ed25519|Secp256k1|ECDSA)\b", "$1", KEYS, needs="go-libp2p"), r("go", r"\bcrypto\.Generate(Ed25519|Secp256k1|ECDSA)Key\w*\(", "$1", KEYS, needs="go-libp2p"),
+    *(r("js", rf"\bsupportedAlgorithmIDs\s*:\s*\[[^\]]*(?<!\d){number}(?!\d)", f"{name} passkey", SIGNATURE) for number, name in (("-7", "ES256"), ("-257", "RS256"), ("-8", "EdDSA"))),
     # Already quantum-safe
     r("python java js go csharp rust config shell", r"\b(ML-KEM-?\d*|MLKEM\d+|X25519MLKEM768|mlkem768x25519\S*|sntrup761x25519\S*)\b", "$1", DONE, re.I),
     r("python", r"\b(MLKEM\d+|MLDSA\d+)P(?:rivate|ublic)Key\.(?:generate|from_\w+)\(", "$1", DONE),
